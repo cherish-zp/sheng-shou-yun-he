@@ -199,7 +199,7 @@ func TestProduceMessage(t *testing.T) {
 	c := newCluster(t, 1, "t1")
 	cl := newKafkaClient(t, c)
 
-	if err := cl.ProduceMessage(context.Background(), "t1", 0, []byte("hello"), []byte("world")); err != nil {
+	if err := cl.ProduceMessage(context.Background(), "t1", 0, []byte("hello"), []byte("world"), "none"); err != nil {
 		t.Fatalf("ProduceMessage: %v", err)
 	}
 	msgs, err := cl.ConsumeMessages(context.Background(), "t1", 0, model.OffsetEarliest, 1)
@@ -388,7 +388,7 @@ func TestProduceMessageHonorsExplicitPartition(t *testing.T) {
 	cl := newKafkaClient(t, c)
 	ctx := context.Background()
 
-	if err := cl.ProduceMessage(ctx, "multi", 1, []byte("key"), []byte("value")); err != nil {
+	if err := cl.ProduceMessage(ctx, "multi", 1, []byte("key"), []byte("value"), "none"); err != nil {
 		t.Fatalf("ProduceMessage: %v", err)
 	}
 	// Only partition 1 should contain the record.

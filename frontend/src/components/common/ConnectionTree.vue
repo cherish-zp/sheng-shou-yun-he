@@ -1248,7 +1248,24 @@ async function executeDelete(): Promise<void> {
     }
     await load(pending.connId)
   } catch (e) {
-    errorByConn.value[pending.connId] = e instanceof Error ? e.message : String(e)
+    const message = e instanceof Error ? e.message : String(e)
+    // 删除失败=结果未知(如超时后服务端可能已删完):topic 删除走 toast +
+    // 重新拉取列表,让用户立刻看到真实状态。tree-error 是排他横幅(会替换
+    // 整棵树的内容),留给真正的连接级加载失败,避免「卡在错误显示上」。
+    if (pending.kind === 'topic') {
+      try {
+        useToastStore().show(message)
+      } catch {
+        // pinia 未激活时忽略提示,不能中断后续刷新
+      }
+      try {
+        await load(pending.connId)
+      } catch {
+        // 刷新失败静默:列表保持旧数据,错误已由 toast 反馈。
+      }
+      return
+    }
+    errorByConn.value[pending.connId] = message
   }
 }
 

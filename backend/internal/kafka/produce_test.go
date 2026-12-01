@@ -21,7 +21,7 @@ func TestProduceMessagesBatch(t *testing.T) {
 		{Key: "k-1", Value: "v-1"},
 		{Key: "k-2", Value: "v-2"},
 	}
-	results, err := cl.ProduceMessages(ctx, "batch", 1, msgs)
+	results, err := cl.ProduceMessages(ctx, "batch", 1, msgs, "none")
 	if err != nil {
 		t.Fatalf("ProduceMessages: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestProduceMessagesLargeBatchBackfillsAllRecords(t *testing.T) {
 	for i := 0; i < n; i++ {
 		msgs = append(msgs, model.BatchProduceMessage{Key: fmt.Sprintf("k-%d", i), Value: fmt.Sprintf("v-%d", i)})
 	}
-	results, err := cl.ProduceMessages(ctx, "big", 1, msgs)
+	results, err := cl.ProduceMessages(ctx, "big", 1, msgs, "none")
 	if err != nil {
 		t.Fatalf("ProduceMessages: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestProduceMessagesPerRecordErrorKeepsCallSuccess(t *testing.T) {
 	}
 	// Partition 99 does not exist on a 2-partition topic: every record fails
 	// immediately, but results must still be collected per message.
-	results, err := cl.ProduceMessages(ctx, "two", 99, msgs)
+	results, err := cl.ProduceMessages(ctx, "two", 99, msgs, "none")
 	if err != nil {
 		t.Fatalf("ProduceMessages must not fail wholesale on per-record errors: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestProduceMessagesAutoPartition(t *testing.T) {
 		{Key: "a", Value: "va"},
 		{Key: "b", Value: "vb"},
 	}
-	results, err := cl.ProduceMessages(ctx, "auto", -1, msgs)
+	results, err := cl.ProduceMessages(ctx, "auto", -1, msgs, "none")
 	if err != nil {
 		t.Fatalf("ProduceMessages: %v", err)
 	}

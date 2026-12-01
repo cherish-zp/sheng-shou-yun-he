@@ -25,13 +25,32 @@ type appDdlConn struct {
 	execs   []string
 	execErr error
 	respond func(query string) (driver.Rows, error)
+	// txs 记录 BeginTx 开启的事务及 Commit/Rollback 结果,供批量写入绑定的
+	// 事务路径断言(BeginTx 实现 driver.ConnBeginTx,优先于报错的 Begin)。
+	txs []*appDdlTx
 }
+
+// appDdlTx 记录一次事务的提交/回滚结果。
+type appDdlTx struct {
+	committed  bool
+	rolledBack bool
+}
+
+func (t *appDdlTx) Commit() error   { t.committed = true; return nil }
+func (t *appDdlTx) Rollback() error { t.rolledBack = true; return nil }
 
 func (c *appDdlConn) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("prepare unsupported")
 }
 func (c *appDdlConn) Close() error              { return nil }
 func (c *appDdlConn) Begin() (driver.Tx, error) { return nil, errors.New("transactions unsupported") }
+
+// BeginTx 实现 driver.ConnBeginTx:批量插入/删除行的单事务路径走这里。
+func (c *appDdlConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	tx := &appDdlTx{}
+	c.txs = append(c.txs, tx)
+	return tx, nil
+}
 
 func (c *appDdlConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
 	if c.execErr != nil {

@@ -2,9 +2,16 @@
 import { computed, onBeforeUnmount, onMounted, ref, unref, watch } from 'vue'
 import type { SqlTableSchema } from '@/components/common/SqlEditor.vue'
 import { getApi } from '@/api/client'
-import type { MysqlTableDDLRequest } from '@/api/types'
+import type { MysqlTableColumn, MysqlTableDDLRequest } from '@/api/types'
 import { parseCHSingleTableSelect } from '@/utils/chSql'
 import { splitSqlStatements } from '@/utils/sqlSplit'
+import {
+  applyPaste as applyPasteBlock,
+  emptyRow,
+  missingRequiredColumns,
+  primaryKeyValueText,
+  type RowEditColumn,
+} from '@/utils/rowEdit'
 import { useQueryFiles } from '@/composables/queryFiles'
 import { useStatementMarks, useConsoleCursor, statementSummary, tabLabel, tabsFromSegments, applyTabStatus, marksFromResults } from '@/composables/useConsoleStatements'
 import type { MarkedStatement } from '@/composables/useConsoleStatementRefresh'
@@ -17,7 +24,7 @@ import { refreshStatementInPlace } from '@/composables/useConsoleStatementRefres
 import { useTabsStore } from '@/store/tabs'
 import { useToastStore } from '@/store/toast'
 import SqlEditor from '@/components/common/SqlEditor.vue'
-import SqlResultCard from '@/components/common/SqlResultCard.vue'
+import SqlResultCard, { type ResultRowEdit } from '@/components/common/SqlResultCard.vue'
 import SqlResultTabs, { type ResultTabItem } from '@/components/common/SqlResultTabs.vue'
 import PromptDialog from '@/components/common/PromptDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -235,10 +242,12 @@ const { cursorPos, onCursor, statementAtCursor } = useConsoleCursor({ sql, split
 
 // 单语句执行:只发该段文本,结果数组替换为该条结果;发起即置 running 标记,
 // 并预置单个 running tab(标签优先取该语句的前置注释)。新查询成功后记录
-// lastRequest 并回到第 1 页(服务端分页默认 500 条/页)。
+// lastRequest 并回到第 1 页(服务端分页默认 500 条/页)。有未提交行编辑时
+// 先弹防误丢确认(guardPendingLoss),取消则不执行。
 async function runSingle(text: string): Promise<void> {
   if (running.value) return
   if (!text.trim()) return
+  if (!(await guardPendingLoss())) return
   running.value = true
   error.value = null
   resultsOpen.value = true
@@ -300,9 +309,11 @@ async function runAll(): Promise<void> {
 }
 
 // 执行一段脚本(新查询 targetPage=1;翻页 = 重放 lastRequest + 新 offset)。
-// 成功后记录 lastRequest 与当前页码;失败保持原页码,便于重试。
+// 成功后记录 lastRequest 与当前页码;失败保持原页码,便于重试。有未提交行
+// 编辑时先弹防误丢确认(guardPendingLoss,覆盖运行全部与翻页重放入口)。
 async function executeScript(script: string, database: string, targetPage: number): Promise<void> {
   if (running.value) return
+  if (!(await guardPendingLoss())) return
   running.value = true
   error.value = null
   resultsOpen.value = true
@@ -716,6 +727,333 @@ const activeRowDelete = computed(() => ({
   },
 }))
 
+// --- IDEA 风格结果行编辑(+ 新增 / − 删除 / ✓ 提交 / ✕ 撤销) ---------------
+// 仅「可编辑结果」开放:单表 SELECT(editableResults)且 resolveSourceTable
+// 能定位来源库表。每个结果独立 pending 状态(Map<结果索引, {newRows, deletes}>),
+// 结果对象被替换(重新执行/同页刷新)时按身份比对清空该结果的 pending,其他
+// 结果保留。批量插入/删除经 setApi 注入的 api.mysqlInsertRows / mysqlDeleteRows
+// (单事务,全有或全无);✓ 先插后删,删除前经 ConfirmDialog 确认。生产安全
+// 模式(readonly_mode,与 Layout 同源读 getAppSettings)下整组按钮禁用。
+
+interface PendingRowState {
+  newRows: (string | null)[][]
+  deletes: number[]
+}
+
+// 生产安全模式:与 Layout 同一来源(getAppSettings().readonly_mode),失败按
+// 未开启处理(后端为最终裁决,前端仅作拦截提醒)。
+const readonlyMode = ref(false)
+
+async function loadReadonlyMode(): Promise<void> {
+  try {
+    const settings = await getApi().getAppSettings?.()
+    readonlyMode.value = settings?.readonly_mode === true
+  } catch {
+    readonlyMode.value = false
+  }
+}
+
+const pendingRowEdits = ref(new Map<number, PendingRowState>())
+// 每个结果的列定义映射(RowEditColumn[],按结果列序对齐);+ 首次点击时拉取。
+const rowEditMeta = ref(new Map<number, RowEditColumn[]>())
+
+function ensurePending(idx: number): PendingRowState {
+  let st = pendingRowEdits.value.get(idx)
+  if (!st) {
+    st = { newRows: [], deletes: [] }
+    pendingRowEdits.value.set(idx, st)
+  }
+  return st
+}
+
+// 结果替换(重新执行/同页刷新)→ 该结果的 pending 与列定义缓存一并丢弃
+// (行下标与新数据不再对应);身份未变的其他结果 pending 保留。
+watch(results, (next, prev) => {
+  for (const key of [...pendingRowEdits.value.keys()]) {
+    if (prev[key] !== next[key]) {
+      pendingRowEdits.value.delete(key)
+      rowEditMeta.value.delete(key)
+    }
+  }
+})
+
+// mysqlTableColumns 的列定义映射为 RowEditColumn 并按「结果列序」排列:
+// INSERT 的 columns 取该结果列名数组,pending 行必须与之逐位对齐(结果列
+// 可能是表列的子集/别名序);结果中解析不到的列按可空无默认兜底。
+function mapRowEditColumns(res: { columns: MysqlTableColumn[] }, resultCols: string[]): RowEditColumn[] {
+  const byName = new Map(res.columns.map((c) => [c.name, c]))
+  return resultCols.map((name) => {
+    const c = byName.get(name)
+    if (!c) return { name, nullable: true, hasDefault: false, autoIncrement: false, defaultValue: null }
+    return {
+      name: c.name,
+      nullable: c.nullable === true,
+      hasDefault: c.default_value != null,
+      autoIncrement: c.extra.toLowerCase().includes('auto_increment'),
+      defaultValue: c.default_value,
+    }
+  })
+}
+
+async function loadRowEditMeta(idx: number, r: MysqlStatementResult): Promise<RowEditColumn[] | null> {
+  const cached = rowEditMeta.value.get(idx)
+  if (cached) return cached
+  const parsed = parseCHSingleTableSelect(r.sql)
+  if (!parsed) return null
+  const source = resolveSourceTable(r, parsed)
+  const res = await getApi().mysqlTableColumns?.({
+    connection_id: props.connectionId,
+    database: source.database,
+    table: source.table,
+  })
+  if (!res) return null
+  const meta = mapRowEditColumns(res, (r.columns ?? []).map((c) => c.name))
+  rowEditMeta.value.set(idx, meta)
+  return meta
+}
+
+// + 新增行:预填 emptyRow(自增 null / 有默认值预填 / 其余 null);插入不需要
+// 主键,主键为空也允许新增。
+async function addPendingRow(idx: number, r: MysqlStatementResult): Promise<void> {
+  if (readonlyMode.value) return
+  const meta = await loadRowEditMeta(idx, r)
+  if (!meta) {
+    toast.show('无法获取表列定义,不能新增行')
+    return
+  }
+  ensurePending(idx).newRows.push(emptyRow(meta))
+}
+
+// − 把勾选行标记待删:主键值含 NULL 的行无法定位,跳过并 toast 跳过数;
+// 无主键时按钮已在卡片禁用,这里兜底忽略。
+function markRowsForDelete(idx: number, r: MysqlStatementResult, rows: number[]): void {
+  const pk = r.primary_key ?? []
+  if (pk.length === 0) return
+  const cols = r.columns ?? []
+  let skipped = 0
+  const st = ensurePending(idx)
+  for (const ri of rows) {
+    const row = r.rows?.[ri] ?? []
+    const nullPk = pk.some((name) => {
+      const ci = cols.findIndex((c) => c.name === name)
+      return ci === -1 || row[ci] == null
+    })
+    if (nullPk) {
+      skipped += 1
+      continue
+    }
+    if (!st.deletes.includes(ri)) st.deletes.push(ri)
+  }
+  if (skipped > 0) toast.show(`${skipped} 行主键值为 NULL,无法定位,已跳过`)
+}
+
+// pending 行的粘贴/键入回写:把 TSV 矩形块从 (pendingRow, col) 锚点铺进新行
+// (applyPaste 不可变返回新数组;键入在卡片层折叠为 1×1 块)。
+function applyPendingPaste(idx: number, payload: { pendingRow: number; col: number; block: (string | null)[][] }): void {
+  const st = pendingRowEdits.value.get(idx)
+  if (!st) return
+  st.newRows = applyPasteBlock(st.newRows, payload.pendingRow, payload.col, payload.block)
+}
+
+// ✕ 撤销:清空该结果 pending(不弹窗)。
+function discardPending(idx: number): void {
+  pendingRowEdits.value.delete(idx)
+  toast.show('已撤销未提交的更改')
+}
+
+// 同页刷新某条结果(复用 refreshStatementInPlace,与原执行同页)。
+async function refreshResultInPlace(idx: number): Promise<void> {
+  const target = results.value[idx]
+  if (!target) return
+  await refreshStatementInPlace({
+    idx,
+    sql: target.sql,
+    refetch: () =>
+      app.MysqlExecute({
+        connection_id: props.connectionId,
+        sql: target.sql,
+        database: activeDb.value,
+        limit: PAGE_SIZE,
+        offset: (page.value - 1) * PAGE_SIZE,
+      }),
+    results,
+    markedStatements,
+    resultTabs,
+    onError: (msg) => {
+      error.value = msg
+    },
+  })
+}
+
+// 批量删除确认弹窗(危险操作):wheres 在弹窗打开时按当前结果行快照固化,
+// 确认/取消期间结果不会被替换,下标始终有效。
+interface PendingDeleteBatch {
+  idx: number
+  database: string
+  table: string
+  wheres: { column: string; value: string | null }[][]
+  message: string
+}
+const deleteRowsConfirm = ref<PendingDeleteBatch | null>(null)
+
+// ✓ 确定:先插后删(两批各自单事务)。插入无确认弹窗,成功 toast 后清空新行;
+// 失败 toast 错误原文并保留行内数据供修正重试(不再继续删除)。仅删除时直接
+// 弹确认;插入成功且有待删行时,先固化 where 再弹确认,刷新推迟到删除落定后
+// 一次性执行(若先刷新,待删下标会指向重取后的新行集而失配)。
+async function commitPendingRows(idx: number, r: MysqlStatementResult): Promise<void> {
+  const st = pendingRowEdits.value.get(idx)
+  if (!st) return
+  const parsed = parseCHSingleTableSelect(r.sql)
+  if (!parsed) return
+  const source = resolveSourceTable(r, parsed)
+  let inserted = false
+  if (st.newRows.length > 0) {
+    try {
+      const res = await getApi().mysqlInsertRows?.({
+        connection_id: props.connectionId,
+        database: source.database,
+        table: source.table,
+        columns: (r.columns ?? []).map((c) => c.name),
+        rows: st.newRows,
+      })
+      if (!res) throw new Error('当前环境不支持批量插入')
+      toast.show(`已插入 ${res.inserted_rows} 行`)
+      st.newRows = []
+      inserted = true
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : String(e))
+      return
+    }
+  }
+  if (st.deletes.length > 0) {
+    const pk = r.primary_key ?? []
+    const wheres = st.deletes.map((ri) => buildPkWhere(r, ri))
+    const lines = [`将删除 ${st.deletes.length} 行:`]
+    for (const ri of st.deletes.slice(0, 5)) {
+      lines.push(primaryKeyValueText(pk, r.columns ?? [], r.rows?.[ri] ?? []))
+    }
+    if (st.deletes.length > 5) lines.push(`等共 ${st.deletes.length} 行`)
+    deleteRowsConfirm.value = {
+      idx,
+      database: source.database,
+      table: source.table,
+      wheres,
+      message: lines.join('\n'),
+    }
+    return
+  }
+  if (inserted) {
+    if ((pendingRowEdits.value.get(idx)?.deletes.length ?? 0) === 0) pendingRowEdits.value.delete(idx)
+    await refreshResultInPlace(idx)
+  }
+}
+
+async function confirmDeleteRowsCommit(): Promise<void> {
+  const batch = deleteRowsConfirm.value
+  deleteRowsConfirm.value = null
+  if (!batch) return
+  try {
+    const res = await getApi().mysqlDeleteRows?.({
+      connection_id: props.connectionId,
+      database: batch.database,
+      table: batch.table,
+      wheres: batch.wheres,
+    })
+    if (!res) throw new Error('当前环境不支持批量删除')
+    toast.show(`已删除 ${res.deleted_rows} 行`)
+    const st = pendingRowEdits.value.get(batch.idx)
+    if (st) {
+      st.deletes = []
+      if (st.newRows.length === 0) pendingRowEdits.value.delete(batch.idx)
+    }
+  } catch (e) {
+    // 失败:错误原文入 toast,删除标记保留供修正后重试。
+    toast.show(e instanceof Error ? e.message : String(e))
+    return
+  }
+  await refreshResultInPlace(batch.idx)
+}
+
+function cancelDeleteRowsCommit(): void {
+  // 取消:已插入部分保持已提交(下次刷新落定),删除标记保留可重试。
+  deleteRowsConfirm.value = null
+}
+
+// 传给结果卡的 rowEdit 能力(仅可编辑结果返回,否则 null = 卡片不渲染按钮组):
+// readonly 时 enabled=false 渲染禁用态;canCommit 要求有待更改且新行不缺
+// 「NOT NULL 无默认」列,commitHint 给出禁用原因(✓ 的 title)。
+const activeRowEdit = computed<ResultRowEdit | null>(() => {
+  const r = activeCard.value
+  if (!r || r.error) return null
+  const parsed = parseCHSingleTableSelect(r.sql)
+  if (!parsed) return null
+  const source = resolveSourceTable(r, parsed)
+  if (!source.database || !source.table) return null
+  const idx = activeResult.value
+  const st = pendingRowEdits.value.get(idx) ?? { newRows: [], deletes: [] }
+  const meta = rowEditMeta.value.get(idx)
+  const missing = new Set<string>()
+  if (meta) {
+    for (const row of st.newRows) {
+      for (const name of missingRequiredColumns(row, meta)) missing.add(name)
+    }
+  }
+  const hasPending = st.newRows.length > 0 || st.deletes.length > 0
+  const canCommit = hasPending && missing.size === 0
+  const commitHint = !hasPending
+    ? '没有待提交的更改'
+    : missing.size > 0
+      ? `缺少必填列: ${[...missing].join(', ')}`
+      : '提交新增与删除'
+  return {
+    enabled: !readonlyMode.value,
+    disabledHint: '生产安全模式下禁止修改数据',
+    pendingNewRows: st.newRows,
+    pendingDeleteRows: st.deletes,
+    canCommit,
+    commitHint,
+    addRow: () => void addPendingRow(idx, r),
+    removeSelected: (rows: number[]) => markRowsForDelete(idx, r, rows),
+    commit: () => void commitPendingRows(idx, r),
+    discard: () => discardPending(idx),
+    applyPaste: (payload) => applyPendingPaste(idx, payload),
+  }
+})
+
+// —— 防误丢:重新执行查询/翻页前,有未提交行编辑时先弹确认(确认 = 丢弃并
+// 继续,取消 = 原地不动)。runSingle/executeScript 入口统一调用,覆盖 ⌘Enter、
+// 运行全部、右键执行与翻页重放。
+const pendingLossConfirmShow = ref(false)
+let pendingLossResolve: ((ok: boolean) => void) | null = null
+
+const pendingLossCount = computed(() => {
+  let n = 0
+  for (const st of pendingRowEdits.value.values()) n += st.newRows.length + st.deletes.length
+  return n
+})
+
+async function guardPendingLoss(): Promise<boolean> {
+  if (pendingRowEdits.value.size === 0) return true
+  if (pendingLossResolve) return false // 已有确认在等待:后到者直接放弃
+  pendingLossConfirmShow.value = true
+  return new Promise<boolean>((resolve) => {
+    pendingLossResolve = resolve
+  })
+}
+
+function confirmPendingLoss(): void {
+  pendingLossConfirmShow.value = false
+  pendingRowEdits.value.clear()
+  pendingLossResolve?.(true)
+  pendingLossResolve = null
+}
+
+function cancelPendingLoss(): void {
+  pendingLossConfirmShow.value = false
+  pendingLossResolve?.(false)
+  pendingLossResolve = null
+}
+
 // --- 查询文件:保存/载入/删除由共享 composable 驱动,文件列表展示在全局右栏
 // (Layout 层);本组件只负责编辑器侧的对话框与脏检查。 ---
 // 快照:最近一次「载入/保存」完成时的编辑器内容,用于载入前的脏检查。
@@ -858,6 +1196,7 @@ defineExpose({
 onMounted(() => {
   void loadDatabases()
   void loadTables()
+  void loadReadonlyMode()
   // Ctrl+表名固定卡的全局关闭监听:仅 pinned 态生效,其余为廉价空操作。
   document.addEventListener('mousedown', onDocDdlPointerDown)
   document.addEventListener('keydown', onDocDdlKeydown)
@@ -953,8 +1292,10 @@ watch(
         @mousedown.prevent="startResultsResize"
         @dblclick="resetResultsHeight"
       ></div>
+      <!-- DataGrip/IDEA 输出区样式:与分隔条同款 -mx-4 通栏,去圆角横向贴边,
+           顶部分隔线保留;内部结构(标题行/Tab 条/分页条/关闭按钮)不变。 -->
       <div
-        class="flex flex-none flex-col overflow-hidden rounded-lg border border-border bg-background"
+        class="-mx-4 flex flex-none flex-col overflow-hidden border border-border bg-background"
         data-test="results-pane"
         :style="{ height: `${resultsHeight}px` }"
       >
@@ -990,7 +1331,8 @@ watch(
             </Button>
           </div>
           <div v-if="results.length === 0" class="py-6 text-center text-[13px] text-muted-foreground" data-test="results-empty">⌘Enter 执行当前语句 · ⌘Shift+Enter 运行全部</div>
-          <!-- 仅渲染 active tab 对应的结果卡;MySQL 结果可勾选行复制 INSERT。 -->
+          <!-- 仅渲染 active tab 对应的结果卡;MySQL 结果可勾选行复制 INSERT,
+               可编辑结果另接 IDEA 风格行编辑(+ 新增/− 删除/✓ 确定/✕ 撤销)。 -->
           <SqlResultCard
             v-else-if="activeCard"
             :key="activeResult"
@@ -1004,6 +1346,7 @@ watch(
             :error="activeCard.error ?? null"
             :editing="editingFor(activeResult)"
             :row-delete="activeRowDelete"
+            :row-edit="activeRowEdit"
             selectable
             :primary-key="activeCard.primary_key ?? []"
             @cell-dblclick="(row, col) => startCellEdit(activeResult, row, col)"
@@ -1076,6 +1419,25 @@ watch(
       :confirm-disabled="drMatchedRows > 1"
       @confirm="confirmDeleteRow"
       @cancel="cancelDeleteRow"
+    />
+    <!-- 批量删除行确认(✓ 确定的删除批次):文案含行数与主键定位值(前 5 行,
+         超出注明等共 N 行);取消保留删除标记可重试。 -->
+    <ConfirmDialog
+      :show="deleteRowsConfirm !== null"
+      :message="deleteRowsConfirm?.message ?? ''"
+      confirm-text="删除"
+      danger
+      @confirm="confirmDeleteRowsCommit"
+      @cancel="cancelDeleteRowsCommit"
+    />
+    <!-- 防误丢确认:有未提交行编辑时重新执行/翻页先提示丢弃。 -->
+    <ConfirmDialog
+      :show="pendingLossConfirmShow"
+      :message="`有 ${pendingLossCount} 处未提交更改,继续将丢弃`"
+      confirm-text="继续"
+      danger
+      @confirm="confirmPendingLoss"
+      @cancel="cancelPendingLoss"
     />
 
     <!-- Ctrl+表名建表语句浮层:hover 预览(无按钮)与 pinned 固定(复制/关闭)。 -->

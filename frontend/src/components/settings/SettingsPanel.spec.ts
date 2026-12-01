@@ -8,7 +8,20 @@ import type { AuditEntry, Connection } from '@/api/types'
 import { APP_VERSION } from '@/version'
 import { DEFAULT_QUERY_DIR, QUERY_DIR_KEY } from '@/utils/queryDir'
 import { useToastStore } from '@/store/toast'
+import { useSkinStore } from '@/store/skin'
+import { SKIN_LABELS, SKIN_ORDER } from '@/skin/catalog'
+import SkinBackdrop from '@/components/skin/SkinBackdrop.vue'
 import SettingsPanel from './SettingsPanel.vue'
+
+// SkinBackdrop 渲染器由并行任务实现:按契约 mock 替身(根带 data-test="skin-backdrop",
+// props {skin, static}),集成测试只断言接线,不依赖其实现进度。
+vi.mock('@/components/skin/SkinBackdrop.vue', () => ({
+  default: {
+    name: 'SkinBackdrop',
+    props: { skin: { type: String, required: true }, static: { type: Boolean, default: false } },
+    template: '<div data-test="skin-backdrop" :data-skin="skin"></div>',
+  },
+}))
 
 const KEY = 'dbclient-theme'
 
@@ -514,5 +527,122 @@ describe('SettingsPanel', () => {
     })
     // 保存失败:回拨为关闭,不展示警示文案。
     expect(wrapper.find('[data-test="readonly-warning"]').exists()).toBe(false)
+  })
+
+  // --- 外观 tab:皮肤选择 --------------------------------------------------------
+
+  it('导航在「通用」之后出现「外观」分组', () => {
+    const wrapper = mountPanel()
+    const nav = wrapper.find('[data-test="settings-nav"]')
+    const appearance = nav.find('[data-test="nav-appearance"]')
+    expect(appearance.exists()).toBe(true)
+    expect(appearance.text()).toContain('外观')
+    // 分组顺序:紧跟通用之后(要求在 generic 后插入 appearance)。
+    const labels = nav.findAll('button').map((b) => b.text())
+    expect(labels[0]).toContain('通用')
+    expect(labels[1]).toContain('外观')
+  })
+
+  it('外观页渲染 9 张皮肤卡片,名称与目录一致,默认选中极光(2px accent 描边)', async () => {
+    const wrapper = mountPanel()
+    await wrapper.find('[data-test="nav-appearance"]').trigger('click')
+    const cards = wrapper.findAll('[data-test="skin-card"]')
+    expect(cards).toHaveLength(9)
+    expect(cards.map((c) => c.attributes('data-skin'))).toEqual([...SKIN_ORDER])
+    expect(cards.map((c) => c.text())).toEqual(SKIN_ORDER.map((id) => SKIN_LABELS[id]))
+    // 默认皮肤 = 极光:选中卡片带 accent 描边。
+    const aurora = wrapper.find('[data-test="skin-card"][data-skin="aurora"]')
+    expect(aurora.classes()).toContain('ring-2')
+    expect(aurora.classes()).toContain('ring-accent')
+    // 其余卡片不带描边。
+    const calm = wrapper.find('[data-test="skin-card"][data-skin="calm"]')
+    expect(calm.classes()).not.toContain('ring-2')
+    // 每张卡片上部缩略图:SkinBackdrop 静态渲染,skin 与卡片一致。
+    const thumbs = wrapper.findAllComponents(SkinBackdrop)
+    expect(thumbs).toHaveLength(9)
+    for (const [i, thumb] of thumbs.entries()) {
+      expect(thumb.props('skin')).toBe(SKIN_ORDER[i])
+      expect(thumb.props('static')).toBe(true)
+    }
+  })
+
+  it('点击卡片固化选择并关闭随机模式', async () => {
+    localStorage.setItem('skinPreference', JSON.stringify({ selection: 'random', randomPool: ['aurora', 'meteor'] }))
+    const wrapper = mountPanel()
+    await wrapper.find('[data-test="nav-appearance"]').trigger('click')
+    const store = useSkinStore()
+    expect(store.isRandom).toBe(true)
+    await wrapper.find('[data-test="skin-card"][data-skin="meteor"]').trigger('click')
+    // selection 即变非 random(随机开启时点卡片 = 固化选择并关闭随机)。
+    expect(store.isRandom).toBe(false)
+    expect(store.currentSkin).toBe('meteor')
+    expect(JSON.parse(localStorage.getItem('skinPreference') as string)).toEqual({
+      selection: 'meteor',
+      randomPool: ['aurora', 'meteor'],
+    })
+  })
+
+  it('随机开启后出现 ✓ 角标,点角标增删随机池且不触发选择', async () => {
+    const wrapper = mountPanel()
+    await wrapper.find('[data-test="nav-appearance"]').trigger('click')
+    // 非随机模式:无角标。
+    expect(wrapper.find('[data-test="skin-card-badge"]').exists()).toBe(false)
+    // 开启随机(默认池 = 全目录)。
+    await wrapper.find('[data-test="random-switch"]').trigger('click')
+    const store = useSkinStore()
+    expect(store.isRandom).toBe(true)
+    const inPoolBadges = wrapper.findAll('[data-test="skin-card-badge"]')
+    expect(inPoolBadges).toHaveLength(9)
+    for (const badge of inPoolBadges) expect(badge.classes()).toContain('bg-success')
+    // 点 aurora 角标:移出池,badge 切为 0.35 透明次级色;selection 仍 random(未触发 select)。
+    const auroraCard = wrapper.find('[data-test="skin-card"][data-skin="aurora"]')
+    const auroraBadge = auroraCard.find('[data-test="skin-card-badge"]')
+    await auroraBadge.trigger('click')
+    expect(JSON.parse(localStorage.getItem('skinPreference') as string)).toEqual({
+      selection: 'random',
+      randomPool: SKIN_ORDER.filter((id) => id !== 'aurora'),
+    })
+    expect(auroraBadge.classes()).not.toContain('bg-success')
+    // 0.35 透明次级色 = bg-muted-foreground/35(toContain 对数组按元素等值比较)。
+    expect(auroraBadge.classes()).toContain('bg-muted-foreground/35')
+    // 再点:加回池。
+    await auroraBadge.trigger('click')
+    expect(JSON.parse(localStorage.getItem('skinPreference') as string).randomPool).toHaveLength(9)
+    expect(store.isRandom).toBe(true)
+  })
+
+  it('hover 卡片实时预览,移开回落生效皮肤', async () => {
+    const wrapper = mountPanel()
+    await wrapper.find('[data-test="nav-appearance"]').trigger('click')
+    const store = useSkinStore()
+    expect(store.currentSkin).toBe('aurora')
+    await wrapper.find('[data-test="skin-card"][data-skin="meteor"]').trigger('mouseenter')
+    expect(store.currentSkin).toBe('meteor')
+    await wrapper.find('[data-test="skin-card"][data-skin="meteor"]').trigger('mouseleave')
+    expect(store.currentSkin).toBe('aurora')
+  })
+
+  it('随机 Switch 关闭时把当前生效皮肤固化为选择', async () => {
+    localStorage.setItem('skinPreference', JSON.stringify({ selection: 'random', randomPool: ['aurora', 'meteor'] }))
+    const wrapper = mountPanel()
+    await wrapper.find('[data-test="nav-appearance"]').trigger('click')
+    const store = useSkinStore()
+    expect(store.isRandom).toBe(true)
+    await wrapper.find('[data-test="random-switch"]').trigger('click')
+    expect(store.isRandom).toBe(false)
+    // 关闭时 roll 出的生效皮肤固化为 selection(随机值,断言其在勾选范围内)。
+    expect(['aurora', 'meteor']).toContain(store.currentSkin)
+    expect(JSON.parse(localStorage.getItem('skinPreference') as string).selection).toBe(store.currentSkin)
+  })
+
+  it('外观页文案逐字对齐捕影(唯一偏离:「面板」改「应用」——本应用为常驻主窗口)', async () => {
+    const wrapper = mountPanel()
+    await wrapper.find('[data-test="nav-appearance"]').trigger('click')
+    const pane = wrapper.find('[data-test="appearance-section"]')
+    expect(pane.text()).toContain('皮肤')
+    expect(pane.text()).toContain('全部窗口实时生效；指针悬停卡片可预览。皮肤为动态背景，面板不可见时自动暂停动画。')
+    expect(pane.text()).toContain('每次打开随机')
+    expect(pane.text()).toContain('打开应用时从勾选范围随机抽一张')
+    expect(pane.text()).toContain('关闭时使用选中的皮肤')
   })
 })

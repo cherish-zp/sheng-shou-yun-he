@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { CSV_MIME, JSONL_MIME, XLSX_MIME } from '@/utils/export'
 import { setApi, type Api } from '@/api/client'
@@ -544,5 +545,285 @@ describe('SqlResultCard — 行首删除按钮', () => {
     expect(firstRowCells[0].text()).toBe('1') // 行号
     expect(firstRowCells[1].classes()).toContain('row-action')
     expect(firstRowCells[2].text()).toBe('1') // id 数据列
+  })
+})
+
+describe('SqlResultCard — 行编辑(+/−/✓/✕)', () => {
+  const editBase = {
+    columns: [
+      { name: 'id', type: 'int' },
+      { name: 'name', type: 'varchar' },
+    ],
+    rows: [
+      ['1', 'a'],
+      ['2', 'b'],
+    ] as (string | null)[][],
+    selectable: true,
+    primaryKey: ['id'],
+    insertTarget: { database: 'db1', table: 't1' } as InsertTarget | null,
+  }
+
+  // rowEdit 能力桩:每个回调都是 spy,断言卡片只在正确的时机调用它们。
+  function rowEditStub(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      enabled: true,
+      disabledHint: '生产安全模式下禁止修改数据',
+      pendingNewRows: [] as (string | null)[][],
+      pendingDeleteRows: [] as number[],
+      canCommit: false,
+      commitHint: '没有待提交的更改',
+      addRow: vi.fn(),
+      removeSelected: vi.fn(),
+      commit: vi.fn(),
+      discard: vi.fn(),
+      applyPaste: vi.fn(),
+      ...overrides,
+    }
+  }
+
+  function pasteEvent(text: string): Event {
+    const evt = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(evt, 'clipboardData', { value: { getData: () => text } })
+    return evt
+  }
+
+  it('未传 rowEdit:不渲染行编辑按钮组,⌘C 不拦截剪贴板', async () => {
+    const writeText = vi.fn(async () => undefined)
+    useClipboard(writeText)
+    const wrapper = mountCard(editBase)
+    expect(wrapper.find('[data-test="btn-row-add"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="btn-row-delete-selected"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="btn-rows-commit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="btn-rows-discard"]').exists()).toBe(false)
+    await wrapper.find('[data-test="result-card"]').trigger('keydown', { key: 'c', metaKey: true })
+    await flushPromises()
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('传入 rowEdit:渲染四个图标按钮,点击回调对应能力', async () => {
+    const re = rowEditStub({ pendingNewRows: [[null, null]] })
+    const wrapper = mountCard({ ...editBase, rowEdit: re })
+    expect(wrapper.find('[data-test="btn-row-add"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-test="btn-row-delete-selected"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-test="btn-rows-discard"]').attributes('disabled')).toBeUndefined()
+    await wrapper.find('[data-test="btn-row-add"]').trigger('click')
+    expect(re.addRow).toHaveBeenCalledTimes(1)
+    await wrapper.find('[data-test="btn-rows-discard"]').trigger('click')
+    expect(re.discard).toHaveBeenCalledTimes(1)
+  })
+
+  it('enabled=false:全部按钮禁用且 title 为 disabledHint,点击不回调', async () => {
+    const re = rowEditStub({ enabled: false })
+    const wrapper = mountCard({ ...editBase, rowEdit: re })
+    for (const t of ['btn-row-add', 'btn-row-delete-selected', 'btn-rows-commit', 'btn-rows-discard']) {
+      const btn = wrapper.find(`[data-test="${t}"]`)
+      expect(btn.attributes('disabled')).toBeDefined()
+      expect(btn.attributes('title')).toBe('生产安全模式下禁止修改数据')
+      await btn.trigger('click')
+    }
+    expect(re.addRow).not.toHaveBeenCalled()
+    expect(re.removeSelected).not.toHaveBeenCalled()
+    expect(re.commit).not.toHaveBeenCalled()
+    expect(re.discard).not.toHaveBeenCalled()
+  })
+
+  it('− 按钮:无主键时禁用并提示,有勾选行时回调 removeSelected(勾选下标)', async () => {
+    const re = rowEditStub()
+    const noPk = mountCard({ ...editBase, primaryKey: [], rowEdit: re })
+    const minus = noPk.find('[data-test="btn-row-delete-selected"]')
+    expect(minus.attributes('disabled')).toBeDefined()
+    expect(minus.attributes('title')).toContain('主键')
+    noPk.unmount()
+
+    const wrapper = mountCard({ ...editBase, rowEdit: re })
+    await wrapper.findAll('[data-test="row-check"]')[1].setValue()
+    await wrapper.find('[data-test="btn-row-delete-selected"]').trigger('click')
+    expect(re.removeSelected).toHaveBeenCalledWith([1])
+  })
+
+  it('✓ 按钮:canCommit=false 禁用且 title=commitHint;canCommit=true 点击回调 commit', async () => {
+    const re = rowEditStub({ canCommit: false, commitHint: '缺少必填列: id' })
+    const wrapper = mountCard({ ...editBase, rowEdit: re })
+    const commit = wrapper.find('[data-test="btn-rows-commit"]')
+    expect(commit.attributes('disabled')).toBeDefined()
+    expect(commit.attributes('title')).toBe('缺少必填列: id')
+    await commit.trigger('click')
+    expect(re.commit).not.toHaveBeenCalled()
+
+    const re2 = rowEditStub({ canCommit: true })
+    const ok = mountCard({ ...editBase, rowEdit: re2 })
+    await ok.find('[data-test="btn-rows-commit"]').trigger('click')
+    expect(re2.commit).toHaveBeenCalledTimes(1)
+  })
+
+  it('pendingNewRows 渲染为主体行后的绿色待插入行,行号接续', () => {
+    const re = rowEditStub({ pendingNewRows: [[null, 'n/a']] })
+    const wrapper = mountCard({ ...editBase, rowEdit: re })
+    const pend = wrapper.findAll('[data-test="pending-row"]')
+    expect(pend).toHaveLength(1)
+    expect(pend[0].classes().join(' ')).toContain('bg-success')
+    const tds = pend[0].findAll('td')
+    expect(tds[0].text()).toBe('3') // 行号接续主体 2 行
+    expect(tds.at(-1)!.text()).toBe('n/a')
+  })
+
+  it('pendingDeleteRows:主体行红色删除线,复选框强制勾选并禁用,未标记行不受影响', () => {
+    const re = rowEditStub({ pendingDeleteRows: [1] })
+    const wrapper = mountCard({ ...editBase, rowEdit: re })
+    const rows = wrapper.findAll('[data-test="result-row"]')
+    expect(rows[1].classes().join(' ')).toContain('bg-destructive')
+    expect(rows[1].findAll('td').at(-1)!.classes().join(' ')).toContain('line-through')
+    const check = rows[1].find('[data-test="row-check"]')
+    expect((check.element as HTMLInputElement).checked).toBe(true)
+    expect(check.attributes('disabled')).toBeDefined()
+    expect((rows[0].find('[data-test="row-check"]').element as HTMLInputElement).disabled).toBe(false)
+  })
+
+  it('pending 行单元格点击进入行内输入,粘贴 TSV 矩形按锚点列回调 applyPaste', async () => {
+    const re = rowEditStub({ pendingNewRows: [['a', null]] })
+    const wrapper = mountCard({ ...editBase, rowEdit: re })
+    const pend = wrapper.find('[data-test="pending-row"]')
+    const cells = pend.findAll('[data-test="result-cell"]')
+    await cells[1].trigger('click')
+    const input = pend.find('[data-test="pending-cell-input"]')
+    expect(input.exists()).toBe(true)
+    ;(input.element as HTMLInputElement).dispatchEvent(pasteEvent('x\t<null>\n'))
+    await nextTick()
+    expect(re.applyPaste).toHaveBeenCalledWith({ pendingRow: 0, col: 1, block: [['x', null]] })
+    // 粘贴后关闭行内输入。
+    expect(pend.find('[data-test="pending-cell-input"]').exists()).toBe(false)
+  })
+
+  it('pending 输入框键入即时更新:以 1×1 块回调 applyPaste,空值映射 null', async () => {
+    const re = rowEditStub({ pendingNewRows: [[null, null]] })
+    const wrapper = mountCard({ ...editBase, rowEdit: re })
+    await wrapper.find('[data-test="pending-row"]').findAll('[data-test="result-cell"]')[0].trigger('click')
+    const input = wrapper.find('[data-test="pending-cell-input"]')
+    await input.setValue('hello')
+    expect(re.applyPaste).toHaveBeenCalledWith({ pendingRow: 0, col: 0, block: [['hello']] })
+    await input.setValue('')
+    expect(re.applyPaste).toHaveBeenLastCalledWith({ pendingRow: 0, col: 0, block: [[null]] })
+  })
+
+  it('点击(锚点)+Shift 点击(扩展)选中矩形,⌘C 经 buildTsv 写剪贴板', async () => {
+    const writeText = vi.fn(async () => undefined)
+    useClipboard(writeText)
+    const wrapper = mountCard({ ...editBase, rowEdit: rowEditStub() })
+    const cells0 = wrapper.findAll('[data-test="result-row"]')[0].findAll('[data-test="result-cell"]')
+    await cells0[0].trigger('click')
+    await cells0[1].trigger('click', { shiftKey: true })
+    await wrapper.find('[data-test="result-card"]').trigger('keydown', { key: 'c', metaKey: true })
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('1\ta')
+    expect(useToastStore().message).toBe('已复制 TSV')
+  })
+
+  it('无选中时 ⌘C 不拦截(剪贴板不被写入)', async () => {
+    const writeText = vi.fn(async () => undefined)
+    useClipboard(writeText)
+    const wrapper = mountCard({ ...editBase, rowEdit: rowEditStub() })
+    await wrapper.find('[data-test="result-card"]').trigger('keydown', { key: 'c', metaKey: true })
+    await flushPromises()
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  // —— DataGrip 式整行操作流:点击行号 = 选中整行;pending 行行号 = 粘贴锚点 ——
+
+  it('点击主体行行号:该行全部数据列进入选区高亮,⌘C 复制整行数据列 TSV(行号不入内)', async () => {
+    const writeText = vi.fn(async () => undefined)
+    useClipboard(writeText)
+    const rows = [['1', 'a'], [null, "O'Brien"]] as (string | null)[][]
+    const wrapper = mountCard({ ...editBase, rows, rowEdit: rowEditStub() })
+    await wrapper.findAll('[data-test="result-row"]')[1].find('[data-test="row-num"]').trigger('click')
+    for (const c of wrapper.findAll('[data-test="result-row"]')[1].findAll('[data-test="result-cell"]')) {
+      expect(c.classes()).toContain('bg-primary/10')
+    }
+    for (const c of wrapper.findAll('[data-test="result-row"]')[0].findAll('[data-test="result-cell"]')) {
+      expect(c.classes()).not.toContain('bg-primary/10')
+    }
+    await wrapper.find('[data-test="result-card"]').trigger('keydown', { key: 'c', metaKey: true })
+    await flushPromises()
+    // 整行数据列 TSV:null → <null>;行号数字不在复制文本里。
+    expect(writeText).toHaveBeenCalledWith("<null>\tO'Brien")
+    expect(useToastStore().message).toBe('已复制 TSV')
+    wrapper.unmount()
+  })
+
+  it('Shift+点击两行号:行区间选区(起止行全部数据列)并整体复制', async () => {
+    const writeText = vi.fn(async () => undefined)
+    useClipboard(writeText)
+    const rows = [['1', 'a'], [null, "O'Brien"]] as (string | null)[][]
+    const wrapper = mountCard({ ...editBase, rows, rowEdit: rowEditStub() })
+    const rownum = (i: number) => wrapper.findAll('[data-test="result-row"]')[i].find('[data-test="row-num"]')
+    await rownum(0).trigger('click')
+    await rownum(1).trigger('click', { shiftKey: true })
+    for (const row of wrapper.findAll('[data-test="result-row"]')) {
+      for (const c of row.findAll('[data-test="result-cell"]')) {
+        expect(c.classes()).toContain('bg-primary/10')
+      }
+    }
+    await wrapper.find('[data-test="result-card"]').trigger('keydown', { key: 'c', metaKey: true })
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith("1\ta\n<null>\tO'Brien")
+    wrapper.unmount()
+  })
+
+  it('点击 pending 行行号:pending 行整行高亮并成为粘贴锚点,document paste 多行 TSV 一次铺多条,单行只铺锚点行', async () => {
+    const re = rowEditStub({ pendingNewRows: [[null, null]] })
+    const wrapper = mountCard({ ...editBase, rowEdit: re })
+    await wrapper.find('[data-test="pending-row"]').find('[data-test="row-num"]').trigger('click')
+    for (const c of wrapper.find('[data-test="pending-row"]').findAll('[data-test="result-cell"]')) {
+      expect(c.classes()).toContain('bg-primary/10')
+    }
+    const evt = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(evt, 'clipboardData', { value: { getData: () => 'x\ty\nz\tw' } })
+    document.dispatchEvent(evt)
+    await nextTick()
+    expect(re.applyPaste).toHaveBeenCalledTimes(1)
+    expect(re.applyPaste).toHaveBeenCalledWith({ pendingRow: 0, col: 0, block: [['x', 'y'], ['z', 'w']] })
+    expect(evt.defaultPrevented).toBe(true)
+    // 单行 TSV 只铺锚点行(1×2 块,<null> 还原为 null)。
+    const single = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(single, 'clipboardData', { value: { getData: () => 'q\t<null>' } })
+    document.dispatchEvent(single)
+    await nextTick()
+    expect(re.applyPaste).toHaveBeenLastCalledWith({ pendingRow: 0, col: 0, block: [['q', null]] })
+    wrapper.unmount()
+  })
+
+  it('document paste 的 target 是 INPUT 时跳过(input 自身路径唯一),不拦截默认行为', async () => {
+    const re = rowEditStub({ pendingNewRows: [[null, null]] })
+    const wrapper = mountCard({ ...editBase, rowEdit: re })
+    await wrapper.find('[data-test="pending-row"]').find('[data-test="row-num"]').trigger('click')
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    const evt = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(evt, 'clipboardData', { value: { getData: () => 'x\ty' } })
+    input.dispatchEvent(evt)
+    await nextTick()
+    expect(re.applyPaste).not.toHaveBeenCalled()
+    expect(evt.defaultPrevented).toBe(false)
+    input.remove()
+    wrapper.unmount()
+  })
+
+  it('未传 rowEdit:行号点击仍整行选区+⌘C 复制(通用能力),document paste 不生效', async () => {
+    const writeText = vi.fn(async () => undefined)
+    useClipboard(writeText)
+    const wrapper = mountCard(editBase)
+    await wrapper.findAll('[data-test="result-row"]')[0].find('[data-test="row-num"]').trigger('click')
+    for (const c of wrapper.findAll('[data-test="result-row"]')[0].findAll('[data-test="result-cell"]')) {
+      expect(c.classes()).toContain('bg-primary/10')
+    }
+    await wrapper.find('[data-test="result-card"]').trigger('keydown', { key: 'c', metaKey: true })
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('1\ta')
+    // 未选中 pending 行(此处无 rowEdit):document paste 不拦截默认行为。
+    const evt = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(evt, 'clipboardData', { value: { getData: () => 'x\ty' } })
+    document.dispatchEvent(evt)
+    await nextTick()
+    expect(evt.defaultPrevented).toBe(false)
+    wrapper.unmount()
   })
 })

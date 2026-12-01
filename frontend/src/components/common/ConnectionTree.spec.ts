@@ -767,6 +767,32 @@ describe('ConnectionTree', () => {
     })
   })
 
+  it('on topic delete failure toasts the error and refreshes the list instead of the exclusive banner', async () => {
+    // 删除超时=结果未知:服务端可能已删完。失败必须 1) toast 反馈(可自助
+    // 刷新确认) 2) 重新拉取列表 3) 不设排他 tree-error——否则整棵树内容被
+    // 一行错误替换,表现为「卡在错误显示上」。
+    ;(api.listTopics as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce([{ name: 'user-log', partitions: [] }])
+      .mockResolvedValueOnce([{ name: 'user-log', partitions: [] }])
+    ;(api.listConsumerGroups as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    ;(api.deleteTopic as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error('delete topic: context deadline exceeded'),
+    )
+    const wrapper = mount(ConnectionTree, { props: { connections: [conn('a')] } })
+    await expand(wrapper)
+    await wrapper.find('[data-test="btn-delete-topic"]').trigger('click')
+    clickConfirmDialog('confirm-dialog-ok')
+    await vi.waitFor(() => {
+      expect(useToastStore().message).toContain('context deadline exceeded')
+    })
+    // 失败后列表被重新拉取(listTopics 第二次调用)且仍显示该 topic。
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="topic-node"]').length).toBeGreaterThan(0)
+    })
+    expect((api.listTopics as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2)
+    expect(wrapper.find('[data-test="tree-error"]').exists()).toBe(false)
+  })
+
   it('teleports the delete confirmation to body so it escapes the sidebar', async () => {
     ;(api.listTopics as ReturnType<typeof vi.fn>).mockResolvedValue([{ name: 'user-log', partitions: [] }])
     ;(api.listConsumerGroups as ReturnType<typeof vi.fn>).mockResolvedValue([])

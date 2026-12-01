@@ -33,6 +33,8 @@ const form = reactive({
   count: 1,
   randomKey: false,
   loop: false,
+  // 压缩格式(用户定案:默认不压缩),下拉框可选 snappy/gzip/lz4/zstd。
+  compression: 'none',
 })
 const producing = ref(false)
 const ok = ref(false)
@@ -66,6 +68,15 @@ const partitionOptions = computed(() => [
   ...props.partitions.map((p) => ({ label: String(p), value: p })),
 ])
 
+// 压缩格式下拉框选项(与后端 parseCompressionCodec 取值一一对应)。
+const compressionOptions = [
+  { label: '不压缩', value: 'none' },
+  { label: 'snappy', value: 'snappy' },
+  { label: 'gzip', value: 'gzip' },
+  { label: 'lz4', value: 'lz4' },
+  { label: 'zstd', value: 'zstd' },
+]
+
 const valueInvalid = computed(() => form.value.trim() === '')
 
 // 批量行数 > 1 或勾选随机 key 时走批量接口；普通单发保持原接口。
@@ -91,6 +102,7 @@ async function produce(): Promise<void> {
         partition: form.partition,
         key: form.key,
         value: form.value,
+        compression: form.compression,
       })
       ok.value = true
       templates.value = saveTemplate(templates.value, form.value)
@@ -120,6 +132,7 @@ async function sendBatch(messages: BatchProduceItem[], recordTemplates = true): 
     topic: form.topic.trim(),
     partition: form.partition,
     messages,
+    compression: form.compression,
   })
   const failed = results.filter((r) => r.error !== '')
   batchSummary.value = { ok: results.length - failed.length, failed: failed.length }
@@ -221,6 +234,10 @@ function close(): void {
           <Label :class="LABEL_CLS">Partition</Label>
           <select v-model="form.partition" data-test="input-partition" :class="SELECT_CLS">
             <option v-for="opt in partitionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+          <Label :class="LABEL_CLS">压缩</Label>
+          <select v-model="form.compression" data-test="input-compression" :class="SELECT_CLS" title="发送消息的压缩格式,默认不压缩">
+            <option v-for="opt in compressionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
         </div>
         <div class="mb-3">

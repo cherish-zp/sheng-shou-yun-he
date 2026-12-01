@@ -45,7 +45,7 @@ func TestReadonlyModeRejectsWritesButReadonlyUnaffected(t *testing.T) {
 	}{
 		{"CreateTopic", func() error { return svc.CreateTopic(ctx, conn.ID, "t1", 1, 1) }},
 		{"ProduceMessage", func() error {
-			return svc.ProduceMessage(ctx, conn.ID, "t1", 0, []byte("k"), []byte("v"))
+			return svc.ProduceMessage(ctx, conn.ID, "t1", 0, []byte("k"), []byte("v"), "none")
 		}},
 		{"MysqlUpdateCell", func() error {
 			return svc.MysqlUpdateCell(ctx, conn.ID, "db", "t",

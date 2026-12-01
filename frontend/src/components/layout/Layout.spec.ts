@@ -53,6 +53,16 @@ vi.mock('../../../wailsjs/go/backend/App', async () => {
 })
 const fileApp = App as unknown as typeof fileAppMocks
 
+// SkinBackdrop 渲染器由并行任务实现:Layout 引 SettingsPanel(卡片缩略图)间接依赖
+// 该组件,按契约 mock 替身,避免依赖其实现进度。
+vi.mock('@/components/skin/SkinBackdrop.vue', () => ({
+  default: {
+    name: 'SkinBackdrop',
+    props: { skin: { type: String, required: true }, static: { type: Boolean, default: false } },
+    template: '<div data-test="skin-backdrop"></div>',
+  },
+}))
+
 function fakeApi(overrides: Partial<Api> = {}): Api {
   return {
     listConnections: vi.fn(async () => []),
@@ -1412,5 +1422,23 @@ describe('Layout', () => {
     expect(fileAppMocks.ReadQueryFile).toHaveBeenCalledWith(expect.objectContaining({ name: 'ch.sql' }))
     wrapper.unmount()
     await drainPendingEdits()
+  })
+
+  // --- 皮肤系统集成:面层半透明(继承模式) ---------------------------------------
+
+  it('面层半透明:根/顶栏/侧栏/右栏类含 /85,浮层保持实色', async () => {
+    const { wrapper } = mountLayout([conn('a')])
+    // 85 = SURFACE_ALPHA(skin/spec.ts 契约)×100:面层透明度让动态皮肤透出。
+    expect(wrapper.find('[data-test="layout"]').classes()).toContain('bg-background/85')
+    expect(wrapper.find('[data-test="topbar"]').classes()).toContain('bg-background/85')
+    expect(wrapper.find('[data-test="sidebar"]').classes()).toContain('bg-sidebar/85')
+    await wrapper.find('[data-test="btn-sql-files"]').trigger('click')
+    expect(wrapper.find('[data-test="files-sidebar"]').classes()).toContain('bg-sidebar/85')
+    // 浮层(toast)对应捕影 --background-solid 钩子:保持实色 bg-popover,可读性优先。
+    const toast = useToastStore()
+    toast.show('x')
+    await nextTick()
+    expect(wrapper.find('[data-test="toast"]').classes()).toContain('bg-popover')
+    expect(wrapper.find('[data-test="toast"]').classes()).not.toContain('bg-popover/85')
   })
 })

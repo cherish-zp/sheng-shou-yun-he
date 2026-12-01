@@ -72,11 +72,11 @@ func (f *fakeKafka) PreviewResetOffset(_ context.Context, topic string, mode mod
 	f.previewCalls = append(f.previewCalls, previewResetCall{topic: topic, mode: mode, timestampMS: timestampMS})
 	return f.preview, nil
 }
-func (f *fakeKafka) ProduceMessage(_ context.Context, _ string, _ int32, _, _ []byte) error {
+func (f *fakeKafka) ProduceMessage(_ context.Context, _ string, _ int32, _, _ []byte, _ string) error {
 	return nil
 }
 
-func (f *fakeKafka) ProduceMessages(_ context.Context, _ string, _ int32, msgs []model.BatchProduceMessage) ([]*model.ProduceResult, error) {
+func (f *fakeKafka) ProduceMessages(_ context.Context, _ string, _ int32, msgs []model.BatchProduceMessage, _ string) ([]*model.ProduceResult, error) {
 	f.batchCalls = append(f.batchCalls, msgs)
 	out := make([]*model.ProduceResult, len(msgs))
 	for i := range msgs {
@@ -472,7 +472,7 @@ func TestProduceMessageDelegates(t *testing.T) {
 	svc, _ := newTestService(t)
 	ctx := context.Background()
 	c, _ := svc.CreateConnection(ctx, sampleConn())
-	if err := svc.ProduceMessage(ctx, c.ID, "t1", 0, []byte("k"), []byte("v")); err != nil {
+	if err := svc.ProduceMessage(ctx, c.ID, "t1", 0, []byte("k"), []byte("v"), "none"); err != nil {
 		t.Fatalf("ProduceMessage: %v", err)
 	}
 }
@@ -488,7 +488,7 @@ func TestProduceMessagesDelegates(t *testing.T) {
 		{Key: "k-1", Value: "v-1"},
 		{Key: "k-2", Value: "v-2"},
 	}
-	got, err := svc.ProduceMessages(ctx, c.ID, "t1", 0, msgs)
+	got, err := svc.ProduceMessages(ctx, c.ID, "t1", 0, msgs, "none")
 	if err != nil {
 		t.Fatalf("ProduceMessages: %v", err)
 	}

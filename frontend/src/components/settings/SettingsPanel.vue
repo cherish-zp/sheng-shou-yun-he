@@ -1,11 +1,25 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { ref, onMounted, watch, type Component } from 'vue'
 import { getApi } from '@/api/client'
 import type { AuditEntry, DriverInfo } from '@/api/types'
 import { formatTime } from '@/utils/format'
 import { DEFAULT_QUERY_DIR, getQueryDir, setQueryDir } from '@/utils/queryDir'
 import { APP_VERSION } from '@/version'
 import { useToastStore } from '@/store/toast'
+import { useSkinStore } from '@/store/skin'
+import { SKIN_ORDER, SKIN_LABELS } from '@/skin/catalog'
+import {
+  AudioWaveform,
+  Blend,
+  CircleDashed,
+  Contrast,
+  Grid3x3,
+  Sparkle,
+  Sparkles,
+  Waves,
+  Wind,
+} from 'lucide-vue-next'
+import SkinBackdrop from '@/components/skin/SkinBackdrop.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -15,9 +29,10 @@ const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'check-update'): void }>()
 
 // 左侧导航(macOS 系统设置风格):默认进入「通用」。
-type SettingsTab = 'generic' | 'audit' | 'drivers' | 'about'
+type SettingsTab = 'generic' | 'appearance' | 'audit' | 'drivers' | 'about'
 const TABS: { id: SettingsTab; icon: string; label: string }[] = [
   { id: 'generic', icon: '⚙️', label: '通用' },
+  { id: 'appearance', icon: '🎨', label: '外观' },
   { id: 'audit', icon: '📜', label: '审计日志' },
   { id: 'drivers', icon: '🧩', label: '驱动管理' },
   { id: 'about', icon: 'ℹ️', label: '关于' },
@@ -132,6 +147,34 @@ function changeTheme(): void {
   apply(theme.value)
 }
 
+// --- 外观:皮肤选择 --------------------------------------------------------------
+// 皮肤数据层(store/skin.ts + skin/catalog.ts)已就绪:currentSkin 预览优先于
+// 生效。悬停卡片实时预览全局生效(beginPreview/endPreview,不落盘),点击固化
+// 选择(store.select 覆盖 selection = 关闭随机);随机模式下卡片右上角 ✓ 是
+// 随机池开关(setRandomPool 增删,不改变 selection)。
+const skinStore = useSkinStore()
+
+// 皮肤卡片图标映射(对齐捕影外观卡片语义):lucide 名称逐字来自派发契约。
+const SKIN_ICONS: Record<string, Component> = {
+  calm: Contrast,
+  aurora: Wind,
+  prismaticFlow: Blend,
+  gradient: CircleDashed,
+  ribbon: AudioWaveform,
+  wave: Waves,
+  grid: Grid3x3,
+  stardust: Sparkles,
+  meteor: Sparkle,
+}
+
+// toggleRandomPool 把皮肤加入/移出随机池:保持目录顺序,持久化在 store 内。
+function toggleRandomPool(id: string): void {
+  const pool = skinStore.preference.randomPool.includes(id)
+    ? skinStore.preference.randomPool.filter((p) => p !== id)
+    : [...skinStore.preference.randomPool, id]
+  skinStore.setRandomPool(pool)
+}
+
 // loadAudit fetches the most recent operation audit trail. Failures surface in
 // an error banner rather than silently hiding the section.
 async function loadAudit(): Promise<void> {
@@ -216,7 +259,7 @@ async function checkForUpdate(): Promise<void> {
             class="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px]"
             :class="activeTab === t.id ? 'bg-accent font-semibold text-accent-foreground' : 'text-foreground hover:bg-muted'"
             type="button"
-            :data-test="`settings-tab-${t.id}`"
+            :data-test="t.id === 'appearance' ? 'nav-appearance' : `settings-tab-${t.id}`"
             @click="activeTab = t.id"
           >
             <span aria-hidden="true">{{ t.icon }}</span>
@@ -271,6 +314,61 @@ async function checkForUpdate(): Promise<void> {
                 写操作已被全局拒绝:连接、Topic、库表、文档等一切变更类操作不可用,关闭开关后恢复
               </p>
               <p v-else-if="readonlyError" class="mt-2 text-xs text-muted-foreground/70" data-test="readonly-load-error">设置读取失败,开关暂不可用</p>
+            </div>
+          </div>
+
+          <!-- 外观:皮肤选择(1:1 对齐捕影外观页)。说明文案逐字对齐捕影;
+               「每次打开随机」的两行小字是唯一文案偏离:捕影原文为「打开面板
+               时…」「关闭面板时…」,本应用皮肤是常驻主窗口的全局背景、无面板
+               开关,故按定案改为「打开应用时…」「关闭时…」。 -->
+          <div v-else-if="activeTab === 'appearance'" class="tab-pane" data-test="appearance-section">
+            <h2 class="mb-2 text-[15px] font-semibold">皮肤</h2>
+            <p class="mb-3.5 text-xs leading-relaxed text-muted-foreground">全部窗口实时生效；指针悬停卡片可预览。皮肤为动态背景，面板不可见时自动暂停动画。</p>
+            <div class="mb-3.5 flex items-center justify-between" data-test="random-section">
+              <div class="min-w-0">
+                <Label class="text-[13px] font-semibold">每次打开随机</Label>
+                <p class="mt-0.5 text-xs text-muted-foreground/70">打开应用时从勾选范围随机抽一张</p>
+                <p class="text-xs text-muted-foreground/70">关闭时使用选中的皮肤</p>
+              </div>
+              <Switch
+                :model-value="skinStore.isRandom"
+                data-test="random-switch"
+                @update:model-value="skinStore.setRandom"
+              />
+            </div>
+            <!-- 皮肤卡片网格:3 列自适应(捕影卡片 168×96 语义);上部 64px 静态
+                 缩略图(SkinBackdrop static 绝对铺满),居中白色图标,底部名称;
+                 选中卡片 2px accent 描边(ring-2 ring-accent)。 -->
+            <div class="grid grid-cols-3 gap-2.5" data-test="skin-grid">
+              <button
+                v-for="id in SKIN_ORDER"
+                :key="id"
+                type="button"
+                class="relative overflow-hidden rounded-[10px] border border-border text-left transition-colors hover:border-accent/60 focus-visible:outline-none"
+                :class="skinStore.preference.selection === id ? 'ring-2 ring-accent' : ''"
+                data-test="skin-card"
+                :data-skin="id"
+                @mouseenter="skinStore.beginPreview(id)"
+                @mouseleave="skinStore.endPreview()"
+                @click="skinStore.select(id)"
+              >
+                <div class="relative h-16 overflow-hidden">
+                  <SkinBackdrop :skin="id" static class="absolute inset-0" />
+                  <span class="absolute inset-0 flex items-center justify-center text-white/90">
+                    <component :is="SKIN_ICONS[id]" class="size-5" />
+                  </span>
+                </div>
+                <div class="bg-background/60 px-2 py-1.5 text-center text-xs text-foreground">{{ SKIN_LABELS[id] }}</div>
+                <!-- 随机模式 ✓ 角标:在池内 = success 不透明;不在池 = 0.35 透明
+                     次级色。点击增删随机池,stopPropagation 防触发卡片选择。 -->
+                <span
+                  v-if="skinStore.isRandom"
+                  class="absolute top-1 right-1 flex size-4.5 items-center justify-center rounded-full text-[10px] leading-none text-white"
+                  :class="skinStore.preference.randomPool.includes(id) ? 'bg-success' : 'bg-muted-foreground/35'"
+                  data-test="skin-card-badge"
+                  @click.stop="toggleRandomPool(id)"
+                >✓</span>
+              </button>
             </div>
           </div>
 

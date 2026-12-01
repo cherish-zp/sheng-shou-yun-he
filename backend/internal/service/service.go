@@ -1296,8 +1296,9 @@ func (s *Service) PreviewResetOffset(ctx context.Context, id, topic string, mode
 	return kds.PreviewResetOffset(ctx, topic, mode, timestampMS)
 }
 
-// ProduceMessage publishes a record to the connection.
-func (s *Service) ProduceMessage(ctx context.Context, id, topic string, partition int32, key, value []byte) error {
+// ProduceMessage publishes a record to the connection。compression 为下拉框
+// 取值(空/none=不压缩),非法值由 client 侧报中文错。
+func (s *Service) ProduceMessage(ctx context.Context, id, topic string, partition int32, key, value []byte, compression string) error {
 	if err := s.ensureWritable(ctx); err != nil {
 		return err
 	}
@@ -1305,12 +1306,12 @@ func (s *Service) ProduceMessage(ctx context.Context, id, topic string, partitio
 	if err != nil {
 		return err
 	}
-	return kds.ProduceMessage(ctx, topic, partition, key, value)
+	return kds.ProduceMessage(ctx, topic, partition, key, value, compression)
 }
 
 // ProduceMessages publishes a batch of records to the connection and returns
 // one result per message.
-func (s *Service) ProduceMessages(ctx context.Context, id, topic string, partition int32, messages []model.BatchProduceMessage) ([]*model.ProduceResult, error) {
+func (s *Service) ProduceMessages(ctx context.Context, id, topic string, partition int32, messages []model.BatchProduceMessage, compression string) ([]*model.ProduceResult, error) {
 	if err := s.ensureWritable(ctx); err != nil {
 		return nil, err
 	}
@@ -1318,7 +1319,7 @@ func (s *Service) ProduceMessages(ctx context.Context, id, topic string, partiti
 	if err != nil {
 		return nil, err
 	}
-	return kds.ProduceMessages(ctx, topic, partition, messages)
+	return kds.ProduceMessages(ctx, topic, partition, messages, compression)
 }
 
 // kafka returns the pooled Kafka client for id, auto-connecting using the

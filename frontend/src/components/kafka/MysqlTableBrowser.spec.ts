@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import MysqlTableBrowser from './MysqlTableBrowser.vue'
+import { useToastStore } from '@/store/toast'
 
 // Mysql* 绑定尚未由 wails generate module 生成:组件按显式形状断言直连
 // wailsjs,因此测试只在 wailsjs 模块层 mock(vi.mock 提升到文件顶部,fn
@@ -19,6 +21,12 @@ const wailsMocks = vi.hoisted(() => ({
   // 按行删除:预览 DELETE 语句全文与命中行数 / 执行删除。
   MysqlPreviewDeleteRow: vi.fn(),
   MysqlDeleteRow: vi.fn(),
+  // 批量增删行(IDEA 风格):表结构 / 批量插入 / 批量删除。
+  MysqlTableColumns: vi.fn(),
+  MysqlInsertRows: vi.fn(),
+  MysqlDeleteRows: vi.fn(),
+  // 应用设置(生产安全模式只读开关)。
+  GetAppSettings: vi.fn(),
 }))
 vi.mock('../../../wailsjs/go/backend/App', async () => {
   const actual = await vi.importActual<typeof import('../../../wailsjs/go/backend/App')>(
@@ -79,7 +87,19 @@ function mountBrowser(
   },
   attach = false,
 ) {
-  return mount(MysqlTableBrowser, { props, ...(attach ? { attachTo: document.body } : {}) })
+  // 组件 setup 即使用 toast store:挂载前激活独立 pinia,断言经同一实例读取。
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  return mount(MysqlTableBrowser, {
+    props,
+    global: { plugins: [pinia] },
+    ...(attach ? { attachTo: document.body } : {}),
+  })
+}
+
+// 当前激活 pinia 上的 toast store(mountBrowser 已 setActivePinia)。
+function toast(): ReturnType<typeof useToastStore> {
+  return useToastStore()
 }
 
 describe('MysqlTableBrowser', () => {
@@ -91,6 +111,10 @@ describe('MysqlTableBrowser', () => {
     wailsMocks.MysqlUpdateCell.mockReset()
     wailsMocks.MysqlPreviewDeleteRow.mockReset()
     wailsMocks.MysqlDeleteRow.mockReset()
+    wailsMocks.MysqlTableColumns.mockReset()
+    wailsMocks.MysqlInsertRows.mockReset()
+    wailsMocks.MysqlDeleteRows.mockReset()
+    wailsMocks.GetAppSettings.mockReset()
   })
 
   it('首屏:拉取第一页并渲染列头三行、行数据、主键角标与汇总', async () => {
@@ -629,6 +653,382 @@ describe('MysqlTableBrowser', () => {
       })
       expect(confirmDialog()).toBeNull()
       expect(wailsMocks.MysqlDeleteRow).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('批量增删行(IDEA 风格 +/−/✓/✕)', () => {
+    // mysqlTableColumns 契约形状:4 列(id 自增主键 / a NOT NULL 无默认 /
+    // b 可空带默认 'ready' / c 可空无默认)。
+    const tableColumns = (over: Array<Record<string, unknown>> = []) => [
+      { name: 'id', column_type: 'int unsigned', data_type: 'int', nullable: false, default_value: null, extra: 'auto_increment', comment: '', is_primary_key: true },
+      { name: 'a', column_type: 'varchar(8)', data_type: 'varchar', nullable: false, default_value: null, extra: '', comment: '', is_primary_key: false },
+      { name: 'b', column_type: 'varchar(8)', data_type: 'varchar', nullable: true, default_value: 'ready', extra: '', comment: '', is_primary_key: false },
+      { name: 'c', column_type: 'varchar(8)', data_type: 'varchar', nullable: true, default_value: null, extra: '', comment: '', is_primary_key: false },
+      ...over,
+    ]
+    // 全可空变体(无需补必填列即可直接提交)。
+    const tableColumnsNullable = (over: Array<Record<string, unknown>> = []) =>
+      tableColumns().map((c, i) => ({ ...c, nullable: true, default_value: i === 2 ? 'ready' : null, ...over[i] }))
+    // 4 列网格页(id + a/b/c)。
+    const page4 = () =>
+      page({
+        columns: [
+          { name: 'id', type: 'int unsigned', comment: '', is_in_primary_key: true },
+          { name: 'a', type: 'varchar(8)', comment: '' },
+          { name: 'b', type: 'varchar(8)', comment: '' },
+          { name: 'c', type: 'varchar(8)', comment: '' },
+        ],
+        rows: [['1', 'x', 'y', 'z']],
+      })
+
+    async function addPendingRow(wrapper: VueWrapper): Promise<void> {
+      await wrapper.find('[data-test="btn-row-add"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.findAll('[data-test="pending-row"]')).toHaveLength(1)
+      })
+    }
+
+    function pendingCells(wrapper: VueWrapper, row = 0): DOMWrapper<Element>[] {
+      return wrapper.findAll('[data-test="pending-row"]')[row].findAll('[data-test="mysql-cell"]')
+    }
+
+    // Wails WebView 无 navigator.clipboard.readText 权限:组件监听原生 paste
+    // 读 clipboardData,测试注入同构事件。
+    function firePaste(el: Element, text: string): void {
+      const evt = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(evt, 'clipboardData', { value: { getData: () => text } })
+      el.dispatchEvent(evt)
+    }
+
+    async function checkRow(wrapper: VueWrapper, ri: number): Promise<void> {
+      await wrapper.findAll('[data-test="row-check"]')[ri].setValue(true)
+    }
+
+    it('+ 首次拉取表结构并生成预填行(自增 NULL、默认值预填),再次 + 不重复拉取', async () => {
+      pageRows.mockResolvedValue(page4())
+      wailsMocks.MysqlTableColumns.mockResolvedValue({ columns: tableColumns(), ddl: '' })
+      const wrapper = mountBrowser()
+      await waitCols(wrapper, 4)
+      await addPendingRow(wrapper)
+      expect(wailsMocks.MysqlTableColumns).toHaveBeenCalledWith({
+        connection_id: 'm1',
+        database: 'shop',
+        table: 'users',
+      })
+      // id 自增 → NULL;a NOT NULL 无默认 → NULL;b 有默认 → 预填 ready;c → NULL。
+      expect(pendingCells(wrapper).map((c) => c.text())).toEqual(['NULL', 'NULL', 'ready', 'NULL'])
+      await wrapper.find('[data-test="btn-row-add"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.findAll('[data-test="pending-row"]')).toHaveLength(2)
+      })
+      expect(wailsMocks.MysqlTableColumns).toHaveBeenCalledTimes(1)
+    })
+
+    it('NOT NULL 缺列时 ✓ 禁用且 title 列出缺的列名', async () => {
+      pageRows.mockResolvedValue(page())
+      wailsMocks.MysqlTableColumns.mockResolvedValue({
+        columns: tableColumns().slice(0, 2),
+        ddl: '',
+      })
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      await addPendingRow(wrapper)
+      const btn = wrapper.find('[data-test="btn-rows-commit"]')
+      expect((btn.element as HTMLButtonElement).disabled).toBe(true)
+      expect(btn.attributes('title')).toContain('a')
+    })
+
+    it('✓/✕ 无未提交更改时禁用并提示', async () => {
+      pageRows.mockResolvedValue(page())
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      const commit = wrapper.find('[data-test="btn-rows-commit"]')
+      const discard = wrapper.find('[data-test="btn-rows-discard"]')
+      expect((commit.element as HTMLButtonElement).disabled).toBe(true)
+      expect(commit.attributes('title')).toContain('没有待提交的更改')
+      expect((discard.element as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('粘贴 1 行 4 列按锚点列铺进新行', async () => {
+      pageRows.mockResolvedValue(page4())
+      wailsMocks.MysqlTableColumns.mockResolvedValue({ columns: tableColumnsNullable(), ddl: '' })
+      const wrapper = mountBrowser()
+      await waitCols(wrapper, 4)
+      await addPendingRow(wrapper)
+      await pendingCells(wrapper)[0].trigger('click')
+      const input = wrapper.find('[data-test="pending-cell-input"]')
+      expect(input.exists()).toBe(true)
+      firePaste(input.element, '7\tred\tbig\thot')
+      await vi.waitFor(() => {
+        expect(pendingCells(wrapper).map((c) => c.text())).toEqual(['7', 'red', 'big', 'hot'])
+      })
+    })
+
+    it('✓ 插入参数正确,成功后提示、清空新行并刷新当前页', async () => {
+      pageRows.mockResolvedValue(page())
+      wailsMocks.MysqlTableColumns.mockResolvedValue({ columns: tableColumnsNullable().slice(0, 2), ddl: '' })
+      wailsMocks.MysqlInsertRows.mockResolvedValue({ inserted_rows: 1 })
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      await addPendingRow(wrapper)
+      const callsBefore = pageRows.mock.calls.length
+      await wrapper.find('[data-test="btn-rows-commit"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wailsMocks.MysqlInsertRows).toHaveBeenCalledWith({
+          connection_id: 'm1',
+          database: 'shop',
+          table: 'users',
+          columns: ['id', 'name'],
+          rows: [[null, null]],
+        })
+      })
+      await vi.waitFor(() => {
+        expect(toast().message).toBe('已插入 1 行')
+        expect(wrapper.findAll('[data-test="pending-row"]')).toHaveLength(0)
+        expect(pageRows.mock.calls.length).toBe(callsBefore + 1)
+      })
+    })
+
+    it('✓ 插入失败提示错误原文,新行保留且不刷新', async () => {
+      pageRows.mockResolvedValue(page())
+      wailsMocks.MysqlTableColumns.mockResolvedValue({ columns: tableColumnsNullable(), ddl: '' })
+      wailsMocks.MysqlInsertRows.mockRejectedValue(new Error('插入失败:数据太长'))
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      await addPendingRow(wrapper)
+      const callsBefore = pageRows.mock.calls.length
+      await wrapper.find('[data-test="btn-rows-commit"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(toast().message).toContain('插入失败:数据太长')
+      })
+      expect(wrapper.findAll('[data-test="pending-row"]')).toHaveLength(1)
+      expect(pageRows.mock.calls.length).toBe(callsBefore)
+      expect(wailsMocks.MysqlDeleteRows).not.toHaveBeenCalled()
+    })
+
+    it('− 把勾选行标记待删,主键含 NULL 的行跳过并提示跳过条数', async () => {
+      pageRows.mockResolvedValue(page())
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      await checkRow(wrapper, 0)
+      await checkRow(wrapper, 1)
+      await wrapper.find('[data-test="btn-row-delete-selected"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(toast().message).toContain('已跳过 1 行')
+      })
+      const trs = wrapper.findAll('[data-test="mysql-row"]')
+      expect(trs[0].classes()).toContain('bg-destructive/10')
+      expect(trs[1].classes()).not.toContain('bg-destructive/10')
+      // 待删行复选框强制勾选并禁用。
+      const boxes = wrapper.findAll('[data-test="row-check"]')
+      expect((boxes[0].element as HTMLInputElement).checked).toBe(true)
+      expect((boxes[0].element as HTMLInputElement).disabled).toBe(true)
+    })
+
+    it('− 无勾选或无主键时禁用并说明原因', async () => {
+      pageRows.mockResolvedValue(page())
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      const btn = wrapper.find('[data-test="btn-row-delete-selected"]')
+      expect((btn.element as HTMLButtonElement).disabled).toBe(true)
+      expect(btn.attributes('title')).toContain('先勾选要删除的行')
+      // 无主键表:即使勾选也禁用。
+      pageRows.mockResolvedValue(
+        page({
+          primary_key: [],
+          columns: [
+            { name: 'id', type: 'int unsigned', comment: '' },
+            { name: 'name', type: 'varchar(64)', comment: '' },
+          ],
+        }),
+      )
+      const wrapper2 = mountBrowser()
+      await waitCols(wrapper2)
+      await checkRow(wrapper2, 0)
+      const btn2 = wrapper2.find('[data-test="btn-row-delete-selected"]')
+      expect((btn2.element as HTMLButtonElement).disabled).toBe(true)
+      expect(btn2.attributes('title')).toContain('表无主键')
+    })
+
+    it('✓ 删除:弹窗列主键值,确认后 wheres 正确、清标记、提示并刷新', async () => {
+      pageRows.mockResolvedValue(page())
+      wailsMocks.MysqlDeleteRows.mockResolvedValue({ deleted_rows: 1 })
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      await checkRow(wrapper, 0)
+      await wrapper.find('[data-test="btn-row-delete-selected"]').trigger('click')
+      const callsBefore = pageRows.mock.calls.length
+      await wrapper.find('[data-test="btn-rows-commit"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(confirmDialog()).not.toBeNull()
+      })
+      const msg = document.body.querySelector('[data-test="confirm-dialog-message"]')?.textContent ?? ''
+      expect(msg).toContain('将删除 1 行')
+      expect(msg).toContain('id=1')
+      expect(msg).toContain('不可恢复')
+      clickConfirmDialog('confirm-dialog-ok')
+      await vi.waitFor(() => {
+        expect(wailsMocks.MysqlDeleteRows).toHaveBeenCalledWith({
+          connection_id: 'm1',
+          database: 'shop',
+          table: 'users',
+          wheres: [[{ column: 'id', value: '1' }]],
+        })
+      })
+      await vi.waitFor(() => {
+        expect(toast().message).toBe('已删除 1 行')
+        expect(wrapper.findAll('[data-test="mysql-row"]')[0].classes()).not.toContain('bg-destructive/10')
+        expect(pageRows.mock.calls.length).toBe(callsBefore + 1)
+      })
+    })
+
+    it('✓ 删除超过 5 行:弹窗列前 5 行主键值并注明等 N 行', async () => {
+      pageRows.mockResolvedValue(
+        page({
+          rows: [
+            ['1', 'r1'],
+            ['2', 'r2'],
+            ['3', 'r3'],
+            ['4', 'r4'],
+            ['5', 'r5'],
+            ['6', 'r6'],
+          ],
+          total_rows: 6,
+        }),
+      )
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      for (let i = 0; i < 6; i++) await checkRow(wrapper, i)
+      await wrapper.find('[data-test="btn-row-delete-selected"]').trigger('click')
+      await wrapper.find('[data-test="btn-rows-commit"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(confirmDialog()).not.toBeNull()
+      })
+      const msg = document.body.querySelector('[data-test="confirm-dialog-message"]')?.textContent ?? ''
+      expect(msg).toContain('将删除 6 行')
+      for (const id of ['1', '2', '3', '4', '5']) expect(msg).toContain(`id=${id}`)
+      expect(msg).toContain('等 6 行')
+      expect(msg).not.toContain('id=6')
+      clickConfirmDialog('confirm-dialog-cancel')
+    })
+
+    it('✓ 删除失败提示错误原文并保留标记,不刷新', async () => {
+      pageRows.mockResolvedValue(page())
+      wailsMocks.MysqlDeleteRows.mockRejectedValue(new Error('删除失败:外键约束'))
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      await checkRow(wrapper, 0)
+      await wrapper.find('[data-test="btn-row-delete-selected"]').trigger('click')
+      await wrapper.find('[data-test="btn-rows-commit"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(confirmDialog()).not.toBeNull()
+      })
+      const callsBefore = pageRows.mock.calls.length
+      clickConfirmDialog('confirm-dialog-ok')
+      await vi.waitFor(() => {
+        expect(toast().message).toContain('删除失败:外键约束')
+      })
+      expect(wrapper.findAll('[data-test="mysql-row"]')[0].classes()).toContain('bg-destructive/10')
+      expect(pageRows.mock.calls.length).toBe(callsBefore)
+    })
+
+    it('✕ 撤销清空新行、待删标记与勾选并提示丢弃', async () => {
+      pageRows.mockResolvedValue(page())
+      wailsMocks.MysqlTableColumns.mockResolvedValue({ columns: tableColumnsNullable(), ddl: '' })
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      await addPendingRow(wrapper)
+      await checkRow(wrapper, 0)
+      await wrapper.find('[data-test="btn-row-delete-selected"]').trigger('click')
+      await wrapper.find('[data-test="btn-rows-discard"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(toast().message).toContain('已丢弃 2 处')
+      })
+      expect(wrapper.findAll('[data-test="pending-row"]')).toHaveLength(0)
+      expect(wrapper.findAll('[data-test="mysql-row"]')[0].classes()).not.toContain('bg-destructive/10')
+      expect((wrapper.findAll('[data-test="row-check"]')[0].element as HTMLInputElement).checked).toBe(false)
+      expect((wrapper.find('[data-test="btn-rows-commit"]').element as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('翻页前有未提交更改先弹确认,确认后丢弃并继续', async () => {
+      pageRows.mockResolvedValue(fullPage())
+      wailsMocks.MysqlTableColumns.mockResolvedValue({ columns: tableColumnsNullable(), ddl: '' })
+      const wrapper = mountBrowser()
+      await vi.waitFor(() => {
+        expect(wrapper.findAll('[data-test="mysql-row"]')).toHaveLength(200)
+      })
+      await addPendingRow(wrapper)
+      await wrapper.find('[data-test="btn-mysql-next"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(confirmDialog()).not.toBeNull()
+      })
+      const msg = document.body.querySelector('[data-test="confirm-dialog-message"]')?.textContent ?? ''
+      expect(msg).toContain('有 1 处未提交更改')
+      expect(msg).toContain('继续将丢弃')
+      // 确认前不翻页。
+      expect(pageRows.mock.calls.length).toBe(1)
+      clickConfirmDialog('confirm-dialog-ok')
+      await vi.waitFor(() => {
+        expect(pageRows).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 200 }))
+      })
+      // 导航继续后未提交更改已丢弃。
+      await vi.waitFor(() => {
+        expect(wrapper.findAll('[data-test="pending-row"]')).toHaveLength(0)
+      })
+    })
+
+    it('导航确认取消则不翻页且更改保留', async () => {
+      pageRows.mockResolvedValue(fullPage())
+      wailsMocks.MysqlTableColumns.mockResolvedValue({ columns: tableColumnsNullable(), ddl: '' })
+      const wrapper = mountBrowser()
+      await vi.waitFor(() => {
+        expect(wrapper.findAll('[data-test="mysql-row"]')).toHaveLength(200)
+      })
+      await addPendingRow(wrapper)
+      await wrapper.find('[data-test="btn-mysql-next"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(confirmDialog()).not.toBeNull()
+      })
+      clickConfirmDialog('confirm-dialog-cancel')
+      await vi.waitFor(() => {
+        expect(confirmDialog()).toBeNull()
+      })
+      expect(pageRows.mock.calls.length).toBe(1)
+      expect(wrapper.findAll('[data-test="pending-row"]')).toHaveLength(1)
+    })
+
+    it('readonly 模式四按钮全禁用且 title 说明,空表面板新增行隐藏', async () => {
+      wailsMocks.GetAppSettings.mockResolvedValue({ readonly_mode: true })
+      pageRows.mockResolvedValue(page())
+      const wrapper = mountBrowser()
+      await waitCols(wrapper)
+      for (const id of ['btn-row-add', 'btn-row-delete-selected', 'btn-rows-commit', 'btn-rows-discard']) {
+        const btn = wrapper.find(`[data-test="${id}"]`)
+        expect((btn.element as HTMLButtonElement).disabled).toBe(true)
+        expect(btn.attributes('title')).toContain('生产安全模式下禁止修改数据')
+      }
+      // 空表:字段面板仍渲染,但「新增行」按钮隐藏。
+      pageRows.mockResolvedValue(page({ rows: [], total_rows: 0 }))
+      const wrapper2 = mountBrowser()
+      await vi.waitFor(() => {
+        expect(wrapper2.find('[data-test="mysql-fields-panel"]').exists()).toBe(true)
+      })
+      expect(wrapper2.find('[data-test="btn-row-add-empty"]').exists()).toBe(false)
+    })
+
+    it('空表点「新增行」切换到网格并带一条 pending 行', async () => {
+      pageRows.mockResolvedValue(page({ rows: [], total_rows: 0 }))
+      wailsMocks.MysqlTableColumns.mockResolvedValue({ columns: tableColumnsNullable(), ddl: '' })
+      const wrapper = mountBrowser()
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-test="mysql-fields-panel"]').exists()).toBe(true)
+      })
+      await wrapper.find('[data-test="btn-row-add-empty"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-test="mysql-grid"]').exists()).toBe(true)
+      })
+      expect(wrapper.find('[data-test="mysql-fields-panel"]').exists()).toBe(false)
+      expect(wrapper.findAll('[data-test="pending-row"]')).toHaveLength(1)
     })
   })
 })

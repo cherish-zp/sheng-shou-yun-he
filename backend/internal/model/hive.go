@@ -15,6 +15,10 @@ const (
 	HiveAuthNoSASL   = "nosasl"
 	HiveAuthLDAP     = "ldap"
 	HiveAuthKerberos = "kerberos"
+
+	// HiveServer2 传输方式(对应 hive.server2.transport.mode)。
+	HiveTransportBinary = "binary"
+	HiveTransportHTTP   = "http"
 )
 
 // hiveDefaultPort 是 HiveServer2 的默认 thrift 端口:配置省略端口时兜底。
@@ -35,13 +39,17 @@ type HiveKerberosConfig struct {
 // Kerberos carries the keytab triplet for the kerberos mode; Database is the
 // connection's default database (empty → "default", normalized in Validate).
 type HiveConfig struct {
-	Host     string              `json:"host"`
-	Port     int                 `json:"port"`
-	AuthMode string              `json:"auth_mode"`
-	Username string              `json:"username,omitempty"`
-	Password string              `json:"password,omitempty"`
-	Database string              `json:"database,omitempty"`
-	Kerberos *HiveKerberosConfig `json:"kerberos,omitempty"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	AuthMode string `json:"auth_mode"`
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+	Database string `json:"database,omitempty"`
+	// Transport 是 HiveServer2 的传输方式:binary(默认,thrift 二进制)或
+	// http(hive.server2.transport.mode=http 的服务端)。无认证服务端若用
+	// NOSASL 直连报 EOF,多为实际是 http 传输或 SASL PLAIN,可切换重试。
+	Transport string              `json:"transport,omitempty"`
+	Kerberos  *HiveKerberosConfig `json:"kerberos,omitempty"`
 }
 
 // Validate checks the Hive configuration and normalizes it in place: an empty
@@ -76,6 +84,18 @@ func (c *HiveConfig) Validate() error {
 		}
 	default:
 		return fmt.Errorf("不支持的认证方式 %q(仅支持 nosasl/ldap/kerberos)", c.AuthMode)
+	}
+	// 传输方式归一:空 = binary(默认 thrift 二进制);仅支持 binary/http。
+	if c.Transport == "" {
+		c.Transport = "binary"
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Transport)) {
+	case HiveTransportBinary:
+		c.Transport = HiveTransportBinary
+	case HiveTransportHTTP:
+		c.Transport = HiveTransportHTTP
+	default:
+		return fmt.Errorf("不支持的传输方式 %q(仅支持 binary/http)", c.Transport)
 	}
 	if d := strings.TrimSpace(c.Database); d == "" {
 		c.Database = "default"

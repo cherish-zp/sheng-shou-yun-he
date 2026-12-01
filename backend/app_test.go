@@ -500,10 +500,10 @@ func (f *fakeBatchKafka) ResetConsumerGroupOffset(_ context.Context, _, _ string
 func (f *fakeBatchKafka) PreviewResetOffset(context.Context, string, model.ResetOffsetMode, int64) (map[int32]int64, error) {
 	return f.preview, nil
 }
-func (f *fakeBatchKafka) ProduceMessage(context.Context, string, int32, []byte, []byte) error {
+func (f *fakeBatchKafka) ProduceMessage(context.Context, string, int32, []byte, []byte, string) error {
 	return nil
 }
-func (f *fakeBatchKafka) ProduceMessages(context.Context, string, int32, []model.BatchProduceMessage) ([]*model.ProduceResult, error) {
+func (f *fakeBatchKafka) ProduceMessages(context.Context, string, int32, []model.BatchProduceMessage, string) ([]*model.ProduceResult, error) {
 	return nil, nil
 }
 

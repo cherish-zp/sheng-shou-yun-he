@@ -301,16 +301,41 @@ func (c *Client) CreateTopic(ctx context.Context, name string, partitions int32,
 	return nil
 }
 
+// deleteTopicsDeadline 是删除 Topic 的客户端等待预算:必须严格大于 kadm 发
+// 给 broker 的 TimeoutMillis(kadm.NewClient 内置 15s)。删除大 topic 或控制
+// 器繁忙时服务端会持有请求直到自身预算耗尽;客户端预算若不大于服务端预算,
+// 就会先于响应到点报「context deadline exceeded」,而实际删除结果未知。
+// 45s = 服务端 15s 预算 + 慢网络往返余量,仍在 App methodTimeout(60s)内。
+const deleteTopicsDeadline = 45 * time.Second
+
+// decorateDeleteTimeout 把「删除超时」族错误(客户端预算到点 / broker 侧
+// REQUEST_TIMED_OUT)翻译成可自助处理的中文提示:结果未知,后台可能仍在删
+// 除,应刷新列表确认而非盲目重试;其余错误(业务错误/用户取消)原样透传。
+func decorateDeleteTimeout(err error) error {
+	if err == nil {
+		return nil
+	}
+	timedOut := errors.Is(err, context.DeadlineExceeded)
+	var ke *kerr.Error
+	if errors.As(err, &ke) && ke.Code == kerr.RequestTimedOut.Code {
+		timedOut = true
+	}
+	if !timedOut {
+		return err
+	}
+	return fmt.Errorf("%w(服务端删除超时:大 topic 或控制器繁忙时服务端会持有请求到自身预算,删除结果未知,后台可能仍在删除——请稍后刷新 Topic 列表确认,不要盲目重试)", err)
+}
+
 // DeleteTopic removes a topic from the cluster.
 func (c *Client) DeleteTopic(ctx context.Context, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, deleteTopicsDeadline)
 	defer cancel()
 	resp, err := c.admin.DeleteTopic(ctx, name)
 	if err != nil {
-		return fmt.Errorf("delete topic: %w", err)
+		return fmt.Errorf("delete topic: %w", decorateDeleteTimeout(err))
 	}
 	if resp.Err != nil {
-		return fmt.Errorf("delete topic %q: %w", name, resp.Err)
+		return fmt.Errorf("delete topic %q: %w", name, decorateDeleteTimeout(resp.Err))
 	}
 	// 删除成功即失效缓存:避免 TTL 窗口内浏览返回幽灵分区列表。
 	c.invalidatePartsCache(name)
@@ -322,11 +347,11 @@ func (c *Client) DeleteTopic(ctx context.Context, name string) error {
 // unknown topic) surface in the matching result's Error; the call itself only
 // fails when the request cannot be issued at all.
 func (c *Client) DeleteTopics(ctx context.Context, names []string) ([]*model.TopicDeleteResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, deleteTopicsDeadline)
 	defer cancel()
 	resp, err := c.admin.DeleteTopics(ctx, names...)
 	if err != nil {
-		return nil, fmt.Errorf("delete topics: %w", err)
+		return nil, fmt.Errorf("delete topics: %w", decorateDeleteTimeout(err))
 	}
 	// 批量删除后整体失效(失败的 topic 多清一次无害)。
 	c.invalidatePartsCache(names...)

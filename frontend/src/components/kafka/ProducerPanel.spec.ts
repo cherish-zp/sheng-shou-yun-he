@@ -112,9 +112,38 @@ describe('ProducerPanel', () => {
     await wrapper.find('[data-test="btn-produce"]').trigger('click')
     await flushPromises()
     expect(api.produceMessage).toHaveBeenCalledWith({
-      connection_id: 'c', topic: 'orders', partition: 1, key: 'order-1', value: '{"n":1}',
+      connection_id: 'c', topic: 'orders', partition: 1, key: 'order-1', value: '{"n":1}', compression: 'none',
     })
     expect(wrapper.find('[data-test="produce-ok"]').exists()).toBe(true)
+  })
+
+  it('offers the compression dropdown defaulting to none and sends the selected codec', async () => {
+    const { wrapper, api } = mountPanel()
+    const options = wrapper.findAll('[data-test="input-compression"] option').map((o) => o.text())
+    expect(options).toEqual(['不压缩', 'snappy', 'gzip', 'lz4', 'zstd'])
+    expect((wrapper.find('[data-test="input-compression"]').element as HTMLSelectElement).value).toBe('none')
+
+    await wrapper.find('[data-test="input-value"]').setValue('v')
+    await wrapper.find('[data-test="input-compression"]').setValue('snappy')
+    await wrapper.find('[data-test="btn-produce"]').trigger('click')
+    await flushPromises()
+    expect(api.produceMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ compression: 'snappy' }),
+    )
+  })
+
+  it('sends the selected compression on batch produce', async () => {
+    const { wrapper, api } = mountPanel()
+    await wrapper.find('[data-test="input-value"]').setValue('payload')
+    await wrapper.find('[data-test="input-count"]').setValue(2)
+    // 批量路径要求 loop 或 JSON 数组值：勾选循环发送满足前置。
+    await wrapper.find('[data-test="input-loop"]').setValue(true)
+    await wrapper.find('[data-test="input-compression"]').setValue('gzip')
+    await wrapper.find('[data-test="btn-produce"]').trigger('click')
+    await flushPromises()
+    expect(api.produceMessages).toHaveBeenCalledWith(
+      expect.objectContaining({ compression: 'gzip' }),
+    )
   })
 
   it('validates non-empty value before producing', async () => {
@@ -216,6 +245,7 @@ describe('ProducerPanel', () => {
       connection_id: 'c',
       topic: 'orders',
       partition: -1,
+      compression: 'none',
       messages: [
         { key: '', value: 'payload' },
         { key: '', value: 'payload' },
@@ -255,6 +285,7 @@ describe('ProducerPanel', () => {
       connection_id: 'c',
       topic: 'orders',
       partition: -1,
+      compression: 'none',
       messages: [
         { key: '', value: 'a' },
         { key: '', value: '{"x":1}' },
@@ -414,6 +445,7 @@ describe('ProducerPanel', () => {
         connection_id: 'c',
         topic: 'orders',
         partition: -1,
+        compression: 'none',
         messages: [
           { key: '', value: 'alpha' },
           { key: '', value: 'beta' },
@@ -473,7 +505,7 @@ describe('ProducerPanel', () => {
       await flushPromises()
       expect(api.produceMessages).not.toHaveBeenCalled()
       expect(api.produceMessage).toHaveBeenCalledWith({
-        connection_id: 'c', topic: 'other', partition: -1, key: '', value: 'manual',
+        connection_id: 'c', topic: 'other', partition: -1, key: '', value: 'manual', compression: 'none',
       })
     })
 

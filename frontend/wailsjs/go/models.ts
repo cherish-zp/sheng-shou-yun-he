@@ -95,6 +95,7 @@ export namespace backend {
 	    topic: string;
 	    partition: number;
 	    messages: model.BatchProduceMessage[];
+	    compression?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new BatchProduceRequest(source);
@@ -106,6 +107,7 @@ export namespace backend {
 	        this.topic = source["topic"];
 	        this.partition = source["partition"];
 	        this.messages = this.convertValues(source["messages"], model.BatchProduceMessage);
+	        this.compression = source["compression"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1018,6 +1020,7 @@ export namespace backend {
 	    partition: number;
 	    key: string;
 	    value: string;
+	    compression?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProduceRequest(source);
@@ -1030,6 +1033,7 @@ export namespace backend {
 	        this.partition = source["partition"];
 	        this.key = source["key"];
 	        this.value = source["value"];
+	        this.compression = source["compression"];
 	    }
 	}
 	export class QueryFileContent {
@@ -2565,6 +2569,7 @@ export namespace model {
 	    username?: string;
 	    password?: string;
 	    database?: string;
+	    transport?: string;
 	    kerberos?: HiveKerberosConfig;
 	
 	    static createFrom(source: any = {}) {
@@ -2579,6 +2584,7 @@ export namespace model {
 	        this.username = source["username"];
 	        this.password = source["password"];
 	        this.database = source["database"];
+	        this.transport = source["transport"];
 	        this.kerberos = this.convertValues(source["kerberos"], HiveKerberosConfig);
 	    }
 	
@@ -3903,6 +3909,54 @@ export namespace service {
 		    return a;
 		}
 	}
+	export class MysqlDeleteRowsRequest {
+	    connection_id: string;
+	    database: string;
+	    table: string;
+	    wheres: model.MysqlCellValue[][];
+	
+	    static createFrom(source: any = {}) {
+	        return new MysqlDeleteRowsRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.connection_id = source["connection_id"];
+	        this.database = source["database"];
+	        this.table = source["table"];
+	        this.wheres = this.convertValues(source["wheres"], model.MysqlCellValue);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MysqlDeleteRowsResult {
+	    deleted_rows: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new MysqlDeleteRowsResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deleted_rows = source["deleted_rows"];
+	    }
+	}
 	export class MysqlExportTableResult {
 	    filename: string;
 	    content: string;
@@ -3915,6 +3969,38 @@ export namespace service {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.filename = source["filename"];
 	        this.content = source["content"];
+	    }
+	}
+	export class MysqlInsertRowsRequest {
+	    connection_id: string;
+	    database: string;
+	    table: string;
+	    columns: string[];
+	    rows: string[][];
+	
+	    static createFrom(source: any = {}) {
+	        return new MysqlInsertRowsRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.connection_id = source["connection_id"];
+	        this.database = source["database"];
+	        this.table = source["table"];
+	        this.columns = source["columns"];
+	        this.rows = source["rows"];
+	    }
+	}
+	export class MysqlInsertRowsResult {
+	    inserted_rows: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new MysqlInsertRowsResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.inserted_rows = source["inserted_rows"];
 	    }
 	}
 	export class MysqlTableColumn {

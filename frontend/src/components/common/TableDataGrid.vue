@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, type ComponentPublicInstance } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import { ArrowDown, ArrowUp, KeyRound, X } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
+import { buildTsv, parseTsv } from '@/utils/tsv'
+import { copyTextToClipboard } from '@/utils/clipboard'
 
 // 表数据网格:六种数据源浏览器(MySQL/Postgres/CH/ES/Hive)共用的表格渲染
 // (列头排序/主键角标/字段注释、行首删除按钮、NULL/截断/只读样式、行内编辑
@@ -60,6 +62,18 @@ const props = withDefaults(
     // 列头/单元格悬停提示(方言各异,由调用方给出)。
     colTitle: (c: TableGridColumn, ci: number) => string
     cellTitle: (v: string | null, ci: number) => string
+    // —— 批量增删行(IDEA 风格 +/−/确定/撤销,MySQL 表浏览器启用;
+    //    全部可选,不传即与既有渲染零差异)——
+    // 待插入的新行:附加在主体行之后渲染,绿色高亮。
+    pendingRows?: (string | null)[][]
+    // 主体行中被标记待删的行下标:红色底色 + 单元格删除线。
+    pendingDeleteRows?: number[]
+    // 行首复选框列(供批量标记删除)。
+    selectable?: boolean
+    // 勾选的主体行下标(受控:父级持有并在翻页/刷新后清空;待删行强制勾选)。
+    selectedRows?: number[]
+    // 单元格点选/Shift 扩展选区 + ⌘C 复制(默认关闭,既有调用方零变化)。
+    cellSelection?: boolean
   }>(),
   {
     orderBy: '',
@@ -79,6 +93,11 @@ const props = withDefaults(
     leadingColumn: false,
     nosortFirstColumn: false,
     keyboardEditable: false,
+    pendingRows: () => [],
+    pendingDeleteRows: () => [],
+    selectable: false,
+    selectedRows: () => [],
+    cellSelection: false,
   },
 )
 
@@ -89,6 +108,12 @@ const emit = defineEmits<{
   'cancel-edit': []
   'row-delete': [ri: number]
   'update:editValue': [value: string]
+  // 行勾选变化:payload 为用户勾选的主体行下标(不含强制勾选的待删行)。
+  'selection-change': [selected: number[]]
+  // 新行单元格输入:row 为 pendingRows 局部下标,空串由调用方按约定转 null。
+  'pending-cell-edit': [ed: { row: number; col: number; value: string }]
+  // 新行粘贴:parseTsv 矩形块 + 锚点(row 为 pendingRows 局部下标)。
+  'pending-paste': [p: { row: number; col: number; block: (string | null)[][] }]
 }>()
 
 // 超长单元格客户端截断展示(完整值保留在 title 提示中)。
@@ -151,14 +176,143 @@ function onThKeydown(e: KeyboardEvent, col: string, ci: number): void {
   }
 }
 
-// 空态行占位列数:行首操作列存在时多一列。
-const emptyColspan = computed(() => props.columns.length + (props.rowActions ? 1 : 0))
+// —— 批量增删行:待删标记 / 行勾选 / 新行行内编辑 / 单元格选区复制 ——
+
+// 待删行判定:红色底色 + 删除线 + 强制勾选并禁用复选框。
+function isPendingDelete(ri: number): boolean {
+  return props.pendingDeleteRows.includes(ri)
+}
+
+// 行勾选(受控):父级 selectedRows 为准,待删行强制视为勾选。
+function isChecked(ri: number): boolean {
+  return props.selectedRows.includes(ri) || isPendingDelete(ri)
+}
+
+const allSelected = computed(() => props.rows.length > 0 && props.selectedRows.length === props.rows.length)
+
+function toggleCheck(ri: number): void {
+  if (isPendingDelete(ri)) return
+  const next = new Set(props.selectedRows)
+  if (next.has(ri)) next.delete(ri)
+  else next.add(ri)
+  emit('selection-change', [...next].sort((a, b) => a - b))
+}
+
+function toggleAll(): void {
+  emit('selection-change', allSelected.value ? [] : props.rows.map((_, i) => i))
+}
+
+// 新行行内编辑:点击进入,输入值流式外发(父级即时落账),回车/Esc/blur 收起。
+const pendingEdit = ref<{ row: number; col: number } | null>(null)
+
+function onPendingInput(e: Event, pri: number, ci: number): void {
+  emit('pending-cell-edit', { row: pri, col: ci, value: (e.target as HTMLInputElement).value })
+}
+
+// 新行粘贴:Wails WebView 无 navigator.clipboard.readText 权限,监听原生 paste
+// 读 clipboardData;parseTsv 后按锚点交父级铺进,空块不外发。
+function onPendingPaste(e: ClipboardEvent, pri: number, ci: number): void {
+  const text = e.clipboardData?.getData('text/plain') ?? ''
+  e.preventDefault()
+  const block = parseTsv(text)
+  if (block.length === 0) return
+  emit('pending-paste', { row: pri, col: ci, block })
+  pendingEdit.value = null
+}
+
+function closePendingEdit(): void {
+  pendingEdit.value = null
+}
+
+// 单元格选区:点击=锚点,Shift+点击=扩展;覆盖主体行与 pending 行(合并视图)。
+const anchor = ref<{ row: number; col: number } | null>(null)
+const selEnd = ref<{ row: number; col: number } | null>(null)
+
+const allRows = computed<(string | null)[][]>(() => [...props.rows, ...props.pendingRows])
+
+const selRect = computed(() => {
+  if (!props.cellSelection || !anchor.value || !selEnd.value) return null
+  return {
+    r1: Math.min(anchor.value.row, selEnd.value.row),
+    r2: Math.max(anchor.value.row, selEnd.value.row),
+    c1: Math.min(anchor.value.col, selEnd.value.col),
+    c2: Math.max(anchor.value.col, selEnd.value.col),
+  }
+})
+
+function setAnchor(row: number, col: number): void {
+  anchor.value = { row, col }
+  selEnd.value = { row, col }
+}
+
+function inSelection(row: number, col: number): boolean {
+  const r = selRect.value
+  return r != null && row >= r.r1 && row <= r.r2 && col >= r.c1 && col <= r.c2
+}
+
+function onCellClick(e: MouseEvent, ri: number, ci: number): void {
+  if (!props.cellSelection) return
+  if (e.shiftKey && anchor.value) selEnd.value = { row: ri, col: ci }
+  else setAnchor(ri, ci)
+}
+
+// pending 行点击:Shift 仅扩展选区;普通点击同时锚定并进入行内编辑。
+function onPendingCellClick(e: MouseEvent, pri: number, ci: number): void {
+  if (props.cellSelection) {
+    if (e.shiftKey && anchor.value) {
+      selEnd.value = { row: props.rows.length + pri, col: ci }
+      return
+    }
+    setAnchor(props.rows.length + pri, ci)
+  }
+  pendingEdit.value = { row: pri, col: ci }
+}
+
+// 行集合重建(刷新/翻页)后旧选区失效,一并丢弃。
+watch(
+  () => props.rows,
+  () => {
+    anchor.value = null
+    selEnd.value = null
+  },
+)
+
+const rootEl = ref<HTMLElement | null>(null)
+
+// ⌘C 挂 document:单击单元格后焦点常落在 body(容器级监听收不到键盘事件),
+// 仅拦截源自本网格且目标非输入框的事件;无选区不拦截默认行为。
+function onDocKeydown(e: KeyboardEvent): void {
+  if (!props.cellSelection) return
+  if (!(e.metaKey || e.ctrlKey) || keyEventKey(e) !== 'c') return
+  const target = e.target as HTMLElement | null
+  if (!rootEl.value || !target || !rootEl.value.contains(target)) return
+  if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return
+  const r = selRect.value
+  if (!r) return
+  e.preventDefault()
+  const block: (string | null)[][] = []
+  for (let row = r.r1; row <= r.r2; row++) {
+    const src = allRows.value[row] ?? []
+    const out: (string | null)[] = []
+    for (let col = r.c1; col <= r.c2; col++) out.push(src[col] ?? null)
+    block.push(out)
+  }
+  void copyTextToClipboard(buildTsv(block))
+}
+
+onMounted(() => document.addEventListener('keydown', onDocKeydown))
+onBeforeUnmount(() => document.removeEventListener('keydown', onDocKeydown))
+
+// 空态行占位列数:行首操作列与勾选列存在时各多一列。
+const emptyColspan = computed(
+  () => props.columns.length + (props.rowActions ? 1 : 0) + (props.selectable ? 1 : 0),
+)
 </script>
 
 <template>
   <!-- DBX 皮肤:粘性表头 bg-muted、行 hover bg-accent/50、分隔线 border-border;
        width:max-content 列多时按内容自然宽度横向滚动,min-w-full 列少时铺满。 -->
-  <table class="w-max min-w-full border-collapse text-[13px]" :data-test="`${testPrefix}-grid`">
+  <table ref="rootEl" class="w-max min-w-full border-collapse text-[13px]" :data-test="`${testPrefix}-grid`">
     <thead>
       <tr>
         <!-- 行首操作列:每行挂删除按钮(悬停行显现)。 -->
@@ -167,6 +321,20 @@ const emptyColspan = computed(() => props.columns.length + (props.rowActions ? 1
           class="row-action sticky top-0 z-[1] w-[34px] min-w-[34px] border-b border-border bg-muted px-2 py-1.5 text-center align-middle font-medium select-none"
           aria-hidden="true"
         ></th>
+        <!-- 行首复选框列:全选/清空(批量标记删除用)。 -->
+        <th
+          v-if="selectable"
+          class="row-check sticky top-0 z-[1] w-[30px] min-w-[30px] border-b border-border bg-muted px-2 py-1.5 text-center align-middle font-medium select-none"
+        >
+          <input
+            type="checkbox"
+            data-test="row-check-all"
+            :checked="allSelected"
+            title="全选/清空"
+            class="cursor-pointer align-middle accent-primary"
+            @change="toggleAll"
+          />
+        </th>
         <th
           v-for="(c, ci) in columns"
           :key="c.name"
@@ -214,6 +382,7 @@ const emptyColspan = computed(() => props.columns.length + (props.rowActions ? 1
         :key="ri"
         :data-test="`${testPrefix}-row`"
         class="group border-b border-border transition-colors last:border-b-0 hover:bg-accent/50 data-[state=selected]:bg-accent"
+        :class="isPendingDelete(ri) ? 'bg-destructive/10' : ''"
       >
         <!-- 行首删除:危险色小按钮,不可用时禁用并以 title 说明原因。 -->
         <td v-if="rowActions" class="row-action px-2 py-1 text-center align-middle">
@@ -229,6 +398,18 @@ const emptyColspan = computed(() => props.columns.length + (props.rowActions ? 1
             <X class="size-3" />
           </button>
         </td>
+        <!-- 行首复选框:批量标记删除;待删行强制勾选并禁用。 -->
+        <td v-if="selectable" class="row-check px-2 py-1 text-center align-middle">
+          <input
+            type="checkbox"
+            data-test="row-check"
+            class="cursor-pointer align-middle accent-primary"
+            :checked="isChecked(ri)"
+            :disabled="isPendingDelete(ri)"
+            :title="isPendingDelete(ri) ? '该行已标记待删除' : undefined"
+            @change="toggleCheck(ri)"
+          />
+        </td>
         <td
           v-for="(cell, ci) in row"
           :key="ci"
@@ -237,10 +418,13 @@ const emptyColspan = computed(() => props.columns.length + (props.rowActions ? 1
             cell === null && !isEditing(ri, ci) ? 'cell-null italic text-muted-foreground' : '',
             isTruncated(cell) ? 'cell-trunc text-foreground/70' : '',
             cellReadonly?.(ci) ? 'cell-readonly cursor-default' : '',
+            isPendingDelete(ri) ? 'line-through text-destructive/70' : '',
+            inSelection(ri, ci) ? 'cell-selected bg-primary/10' : '',
           ]"
           :title="cellTitle(cell, ci)"
           :tabindex="keyboardEditable && rowActionEnabled ? 0 : undefined"
           :data-test="`${testPrefix}-cell`"
+          @click="onCellClick($event, ri, ci)"
           @dblclick="emit('start-edit', ri, ci)"
           @keydown="onCellKeydown($event, ri, ci)"
         >
@@ -280,9 +464,48 @@ const emptyColspan = computed(() => props.columns.length + (props.rowActions ? 1
           <template v-else>{{ cellDisplay(cell) }}</template>
         </td>
       </tr>
+      <!-- 待插入新行(批量增删行):绿色高亮附加在主体行之后;单元格点击进入
+           行内输入,原生 paste 读 clipboardData 后按 parseTsv 矩形外发。 -->
+      <tr
+        v-for="(row, pri) in pendingRows"
+        :key="`pending-${pri}`"
+        data-test="pending-row"
+        class="border-b border-border bg-success/10 transition-colors last:border-b-0 hover:bg-success/15"
+      >
+        <td v-if="rowActions" class="row-action px-2 py-1 text-center align-middle"></td>
+        <td v-if="selectable" class="row-check px-2 py-1 text-center align-middle"></td>
+        <td
+          v-for="(cell, ci) in row"
+          :key="ci"
+          class="cell max-w-[420px] break-all px-2.5 py-1 align-middle font-mono"
+          :class="cell === null && !(pendingEdit?.row === pri && pendingEdit?.col === ci) ? 'cell-null italic text-muted-foreground' : ''"
+          :title="cell ?? ''"
+          :data-test="`${testPrefix}-cell`"
+          @click="onPendingCellClick($event, pri, ci)"
+        >
+          <input
+            v-if="pendingEdit?.row === pri && pendingEdit?.col === ci"
+            :ref="focusEditor"
+            :value="cell ?? ''"
+            class="w-full min-w-[80px] rounded-[4px] border border-primary/40 bg-background px-1.5 py-0.5 font-mono text-[13px] text-foreground outline-none ring-2 ring-primary/15"
+            data-test="pending-cell-input"
+            spellcheck="false"
+            autocapitalize="off"
+            autocorrect="off"
+            autocomplete="off"
+            @blur="closePendingEdit"
+            @input="onPendingInput($event, pri, ci)"
+            @paste="onPendingPaste($event, pri, ci)"
+            @keydown.enter.prevent="closePendingEdit"
+            @keydown.esc.prevent="closePendingEdit"
+          />
+          <template v-else>{{ cellDisplay(cell) }}</template>
+        </td>
+      </tr>
       <!-- 零行(空表/过滤无匹配):表头保持横排,空态作为表内一行。
-           loading 期间不渲染,避免首屏闪现;ES 用 #empty 插槽替换文案。 -->
-      <tr v-if="rows.length === 0 && !loading">
+           loading 期间不渲染,避免首屏闪现;ES 用 #empty 插槽替换文案;
+           存在待插入新行时空态不渲染(pending 行即数据)。 -->
+      <tr v-if="rows.length === 0 && !loading && pendingRows.length === 0">
         <slot name="empty" :colspan="emptyColspan">
           <td :colspan="emptyColspan" class="p-7 text-center text-muted-foreground" :data-test="`${testPrefix}-grid-empty`">
             <div class="empty-icon mb-1.5 text-[26px] leading-none">◌</div>

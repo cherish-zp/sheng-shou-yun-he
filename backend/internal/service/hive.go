@@ -14,9 +14,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/beltran/gohive"
@@ -225,7 +227,8 @@ func NewHiveClient(cfg model.HiveConfig) (*HiveClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &HiveClient{conn: &gohiveConn{c: gc}, defaultDB: cfg.Database}, nil
+	// cfg 随客户端保存:闲置连接被服务端/VPN 断开后,下一次操作据此自动重拨。
+	return &HiveClient{conn: &gohiveConn{c: gc}, defaultDB: cfg.Database, cfg: cfg}, nil
 }
 
 // NewHiveClientWithConn builds a client around an injected HiveConn(离线
@@ -234,17 +237,46 @@ func NewHiveClientWithConn(conn HiveConn, defaultDB string) *HiveClient {
 	return &HiveClient{conn: conn, defaultDB: defaultDB}
 }
 
+// gohiveConnect 可注入:测试替换以离线断言连接参数与降级阶梯。
+var gohiveConnect = gohive.Connect
+
+// hiveFallbackUsername 无认证降级(SASL PLAIN)时的缺省用户名:取当前
+// 系统用户名(多数无认证集群仍要求非空用户名),取不到用 anonymous。
+var hiveFallbackUsername = func() string {
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		return u.Username
+	}
+	return "anonymous"
+}
+
 // dialHive opens the native gohive connection, mapping the stored auth mode
 // onto gohive's auth strings (nosasl→NOSASL, ldap→LDAP, kerberos→KERBEROS;
 // kerberos 先用 keytab kinit 预置票据,service 名取 principal 首段)。
+//
+// EOF 降级阶梯:无认证(nosasl)集群大量实际是「SASL PLAIN 任意用户名」
+// (gohive 的 NONE)而非裸 thrift——裸 NOSASL 连上去会被服务端直接断开
+// 报 EOF。故 NOSASL 失败(EOF/连接被重置)时自动以 SASL PLAIN 重试一次
+// (用户名缺省取系统用户名);两步都断开则返回带诊断提示的错误(提示切换
+// 传输方式为 http 或改用 LDAP)。http 传输没有 NOSASL 形态(gohive 仅
+// 支持 NONE/KERBEROS),无认证+http 直接按 NONE 走。
 func dialHive(cfg model.HiveConfig) (*gohive.Connection, error) {
 	conf := gohive.NewConnectConfiguration()
 	conf.ConnectTimeout = hiveDialTimeout
 	conf.Database = cfg.Database // 空库时 gohive 自行回落 default
+	// 传输方式归一(dialHive 不依赖 Validate 被先调用):空 = binary。
+	transport := strings.ToLower(strings.TrimSpace(cfg.Transport))
+	if transport == "" {
+		transport = model.HiveTransportBinary
+	}
+	conf.TransportMode = transport
 	var auth string
 	switch cfg.AuthMode {
 	case model.HiveAuthNoSASL:
 		auth = "NOSASL"
+		if transport == model.HiveTransportHTTP {
+			// http 传输无 NOSASL 形态:无认证按 SASL PLAIN(NONE)。
+			auth = "NONE"
+		}
 	case model.HiveAuthLDAP:
 		auth = "LDAP"
 		conf.Username = cfg.Username
@@ -258,11 +290,82 @@ func dialHive(cfg model.HiveConfig) (*gohive.Connection, error) {
 	default:
 		return nil, fmt.Errorf("不支持的认证方式 %q", cfg.AuthMode)
 	}
-	conn, err := gohive.Connect(cfg.Host, cfg.Port, auth, conf)
-	if err != nil {
-		return nil, fmt.Errorf("hive connect: %w", err)
+	// 用户名兜底(非 kerberos):SASL PLAIN 需要非空用户名;NOSASL 忽略
+	// 但填上无副作用,且 EOF 降级重试时直接复用。
+	if auth != "KERBEROS" && conf.Username == "" {
+		conf.Username = hiveFallbackUsername()
 	}
-	return conn, nil
+
+	conn, err := gohiveConnect(cfg.Host, cfg.Port, auth, conf)
+	if err == nil {
+		return conn, nil
+	}
+	// 无认证裸 NOSASL 被服务端断开(EOF/连接重置):降级 SASL PLAIN 重试。
+	if cfg.AuthMode == model.HiveAuthNoSASL && transport == model.HiveTransportBinary && isServerClosedError(err) {
+		if conf.Username == "" {
+			conf.Username = hiveFallbackUsername()
+		}
+		conf.Password = "x" // gohive 对空密码同样置 x,显式写明便于测试
+		retryConn, retryErr := gohiveConnect(cfg.Host, cfg.Port, "NONE", conf)
+		if retryErr == nil {
+			return retryConn, nil
+		}
+		return nil, fmt.Errorf("hive connect: %v(已依次尝试 NOSASL 与 SASL PLAIN 均被服务端断开;若服务端为 HTTP 传输模式,请在连接配置中把传输方式切换为 HTTP;或改用 LDAP 认证并填写用户名)", retryErr)
+	}
+	return nil, fmt.Errorf("hive connect: %w", err)
+}
+
+// useDB 切库:死连接(闲置被服务端/VPN 断开)时自动重拨并重试一次——
+// 此时用户语句尚未执行,重试无副作用。
+func (c *HiveClient) useDB(ctx context.Context, db string) error {
+	c.mu.Lock()
+	gen := c.gen
+	err := c.conn.Exec(ctx, "USE "+quoteHiveIdent(db))
+	c.mu.Unlock()
+	if err == nil {
+		c.mu.Lock()
+		c.currentDB = db
+		c.mu.Unlock()
+		return nil
+	}
+	if !isDeadConnError(err) {
+		return err
+	}
+	if rerr := c.reconnect(ctx, gen); rerr != nil {
+		return fmt.Errorf("%w(自动重连失败: %v)", err, rerr)
+	}
+	c.mu.Lock()
+	err = c.conn.Exec(ctx, "USE "+quoteHiveIdent(db))
+	if err == nil {
+		c.currentDB = db
+	}
+	c.mu.Unlock()
+	return err
+}
+
+// isDeadConnError 池化/长会话连接的「对端已断开」族错误:读操作触发
+// 透明重试,写操作触发 heal(重拨不重发)。
+func isDeadConnError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	for _, mark := range []string{"broken pipe", "connection reset", "EOF", "use of closed network connection"} {
+		if strings.Contains(msg, mark) {
+			return true
+		}
+	}
+	return false
+}
+
+// isServerClosedError 判定「服务端在握手/会话期主动断开」:此类错误通常
+// 意味着传输模式或认证方式与服务的实际配置不匹配(而非网络不通)。
+func isServerClosedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "EOF") || strings.Contains(msg, "connection reset")
 }
 
 // hiveKinit presets the OS credentials cache from the keytab: gohive 的
@@ -298,6 +401,124 @@ type HiveClient struct {
 	conn HiveConn
 	// defaultDB 是连接配置的默认库:请求未显式指定库名时兜底使用。
 	defaultDB string
+	// cfg/redial 支撑断线重连:闲置会话被服务端/VPN/防火墙断开后,下一次
+	// 操作触发自动重拨。cfg 为空(离线测试注入)时不可重拨,仅返回原错误。
+	cfg model.HiveConfig
+	mu  sync.Mutex
+	// currentDB 会话当前库(USE 成功即记录):重拨后必须在新会话上重放,
+	// 否则未限定库名的语句会落到默认库。
+	currentDB string
+	// gen 连接代次:每次重拨 +1。并发操作可能同时发现断线,凭代次跳过
+	// 别人已完成的重拨,避免把刚建好的连接二次关闭。
+	gen int
+	// redial 测试可注入;生产默认 dialHive(cfg) 并换绑 conn。
+	redial func() error
+}
+
+// reconnect 断线重拨:换绑 conn(mu 保护);测试注入 redial 时直接走它。
+// 新会话默认落在 cfg.Database,用户显式切换过的库在此重放。failedGen 是
+// 观察到断线时的连接代次:若已有人完成重拨则直接复用,不重复拨号。
+func (c *HiveClient) reconnect(ctx context.Context, failedGen int) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen != failedGen {
+		// 另一并发操作已完成重拨:直接复用新连接。
+		return nil
+	}
+	if c.redial != nil {
+		c.gen++
+		return c.redial()
+	}
+	if c.cfg.Host == "" {
+		// 离线注入的客户端(NewHiveClientWithConn)没有拨号参数。
+		return errors.New("连接缺少重连参数")
+	}
+	conn, err := dialHive(c.cfg)
+	if err != nil {
+		return err
+	}
+	old := c.conn
+	c.conn = &gohiveConn{c: conn}
+	c.gen++
+	// 旧会话已断死,异步关闭:CloseSession 会再尝试一次写,可能阻塞到 TCP
+	// 超时,不能挡住重拨后的首次操作。
+	if old != nil {
+		go func() { _ = old.Close() }()
+	}
+	if db := strings.TrimSpace(c.currentDB); db != "" && db != c.defaultDB {
+		if err := c.conn.Exec(ctx, "USE "+quoteHiveIdent(db)); err != nil {
+			return fmt.Errorf("恢复当前库 %s: %w", db, err)
+		}
+	}
+	return nil
+}
+
+// drainWithRetry 读语句「执行 + 取行」一体重试:断线不仅发生在执行阶段,
+// 大结果集分页拉取途中同样会 broken pipe——读操作无副作用,整条重放安全。
+// 至多两轮:第一轮取行中断即重拨,第二轮由 queryWithReconnect 兜底自愈。
+func (c *HiveClient) drainWithRetry(ctx context.Context, query string, drain func(HiveRows) error) error {
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		rows, qerr := c.queryWithReconnect(ctx, query)
+		if qerr != nil {
+			err = qerr
+		} else {
+			err = drain(rows)
+			rows.Close()
+		}
+		if err == nil || !isDeadConnError(err) {
+			return err
+		}
+		if attempt == 0 {
+			if rerr := c.reconnect(ctx, c.currentGen()); rerr != nil {
+				return fmt.Errorf("%w(自动重连失败: %v)", err, rerr)
+			}
+		}
+	}
+	return err
+}
+
+// currentGen 读取当前连接代次(取行中途断线时记录,重拨据此去重)。
+func (c *HiveClient) currentGen() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gen
+}
+
+// queryWithReconnect 读路径统一入口:死连接(broken pipe/EOF/连接被重置/
+// closed conn)自动重拨并重发一次——读操作无副作用,重试安全;重拨失败时
+// 错误合并原因。
+func (c *HiveClient) queryWithReconnect(ctx context.Context, query string) (HiveRows, error) {
+	c.mu.Lock()
+	gen := c.gen
+	rows, err := c.conn.Query(ctx, query)
+	c.mu.Unlock()
+	if !isDeadConnError(err) {
+		return rows, err
+	}
+	if rerr := c.reconnect(ctx, gen); rerr != nil {
+		return rows, fmt.Errorf("%w(自动重连失败: %v)", err, rerr)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conn.Query(ctx, query)
+}
+
+// execWithHeal 写路径:死连接自动重拨(heal),但语句绝不自动重发——
+// broken pipe 时语句可能已到达服务端,重发有重复执行风险;错误提示用户
+// 重新操作(连接此时已恢复,重试即可成功)。
+func (c *HiveClient) execWithHeal(ctx context.Context, stmt string) error {
+	c.mu.Lock()
+	gen := c.gen
+	err := c.conn.Exec(ctx, stmt)
+	c.mu.Unlock()
+	if err == nil || !isDeadConnError(err) {
+		return err
+	}
+	if rerr := c.reconnect(ctx, gen); rerr != nil {
+		return fmt.Errorf("%w(自动重连失败: %v)", err, rerr)
+	}
+	return fmt.Errorf("%w(连接已断开并已自动重连,请重新执行该操作)", err)
 }
 
 // compile-time proof that HiveClient implements the Hive data source.
@@ -311,7 +532,7 @@ func (c *HiveClient) GetType() string { return string(model.ConnectionTypeHive) 
 
 // Connect probes the server with SELECT 1.
 func (c *HiveClient) Connect(ctx context.Context) error {
-	rows, err := c.conn.Query(ctx, "SELECT 1")
+	rows, err := c.queryWithReconnect(ctx, "SELECT 1")
 	if err != nil {
 		return fmt.Errorf("hive ping: %w", err)
 	}
@@ -324,8 +545,12 @@ func (c *HiveClient) Connect(ctx context.Context) error {
 	return nil
 }
 
-// Close releases the underlying session.
-func (c *HiveClient) Close() error { return c.conn.Close() }
+// Close releases the underlying session(mu 保护:避免与重拨换绑并发)。
+func (c *HiveClient) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conn.Close()
+}
 
 // resolveDatabase 兜底空库名:请求未指定库时依次回落配置默认库与 default。
 func (c *HiveClient) resolveDatabase(database string) string {
@@ -353,7 +578,7 @@ func quoteHiveString(s string) string {
 
 // Databases lists the databases via SHOW DATABASES.
 func (c *HiveClient) Databases(ctx context.Context) ([]string, error) {
-	rows, err := c.conn.Query(ctx, "SHOW DATABASES")
+	rows, err := c.queryWithReconnect(ctx, "SHOW DATABASES")
 	if err != nil {
 		return nil, fmt.Errorf("show databases: %w", err)
 	}
@@ -368,7 +593,7 @@ func (c *HiveClient) Databases(ctx context.Context) ([]string, error) {
 // Tables lists a database's tables via SHOW TABLES IN db.
 func (c *HiveClient) Tables(ctx context.Context, database string) ([]model.HiveTableInfo, error) {
 	q := "SHOW TABLES IN " + quoteHiveIdent(c.resolveDatabase(database))
-	rows, err := c.conn.Query(ctx, q)
+	rows, err := c.queryWithReconnect(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("show tables: %w", err)
 	}
@@ -508,7 +733,7 @@ func parseHivePrimaryKey(ddl string) []string {
 // describeFormatted runs DESCRIBE FORMATTED and parses its rows.
 func (c *HiveClient) describeFormatted(ctx context.Context, database, table string) (hiveDescribeMeta, error) {
 	var meta hiveDescribeMeta
-	rows, err := c.conn.Query(ctx, "DESCRIBE FORMATTED "+quoteHiveIdent(database)+"."+quoteHiveIdent(table))
+	rows, err := c.queryWithReconnect(ctx, "DESCRIBE FORMATTED "+quoteHiveIdent(database)+"."+quoteHiveIdent(table))
 	if err != nil {
 		return meta, fmt.Errorf("describe formatted: %w", err)
 	}
@@ -545,7 +770,7 @@ func collectHiveRawRows(ctx context.Context, rows HiveRows, width int) ([][]stri
 
 // showCreateTable fetches the SHOW CREATE TABLE text (single row/column).
 func (c *HiveClient) showCreateTable(ctx context.Context, database, table string) (string, error) {
-	rows, err := c.conn.Query(ctx, "SHOW CREATE TABLE "+quoteHiveIdent(database)+"."+quoteHiveIdent(table))
+	rows, err := c.queryWithReconnect(ctx, "SHOW CREATE TABLE "+quoteHiveIdent(database)+"."+quoteHiveIdent(table))
 	if err != nil {
 		return "", fmt.Errorf("show create table: %w", err)
 	}
@@ -633,13 +858,12 @@ func (c *HiveClient) PageRows(ctx context.Context, database, table string, limit
 	for i, col := range cols {
 		names[i] = col.Name
 	}
-	rows, err := c.conn.Query(ctx, buildHivePageQuery(db, table, names, limit, offset))
-	if err != nil {
-		return res, fmt.Errorf("page rows: %w", err)
-	}
-	data, err := collectHivePageData(ctx, rows, cols)
-	rows.Close()
-	if err != nil {
+	var data [][]*string
+	if err := c.drainWithRetry(ctx, buildHivePageQuery(db, table, names, limit, offset), func(rows HiveRows) error {
+		var derr error
+		data, derr = collectHivePageData(ctx, rows, cols)
+		return derr
+	}); err != nil {
 		return res, fmt.Errorf("page rows: %w", err)
 	}
 	res.Columns = cols
@@ -686,7 +910,7 @@ func collectHivePageData(ctx context.Context, rows HiveRows, metaCols []model.Hi
 
 // countTableInto runs SELECT COUNT(*) over the table.
 func (c *HiveClient) countTableInto(ctx context.Context, database, table string, dest *int64) error {
-	rows, err := c.conn.Query(ctx, "SELECT COUNT(*) FROM "+quoteHiveIdent(database)+"."+quoteHiveIdent(table))
+	rows, err := c.queryWithReconnect(ctx, "SELECT COUNT(*) FROM "+quoteHiveIdent(database)+"."+quoteHiveIdent(table))
 	if err != nil {
 		return err
 	}
@@ -751,7 +975,7 @@ func stripHiveRowNumber(cols []model.HiveColumn, rows [][]*string) ([]model.Hive
 // countHiveWrapped runs `SELECT COUNT(*) FROM (<stmt>) _dbp_cnt` and returns
 // the exact total;失败返回 nil(total_rows 不下发而非猜数)。
 func (c *HiveClient) countHiveWrapped(ctx context.Context, stmt string) *int64 {
-	rows, err := c.conn.Query(ctx,
+	rows, err := c.queryWithReconnect(ctx,
 		"SELECT COUNT(*) FROM ("+stripTrailingSemicolon(stmt)+") "+quoteHiveIdent("_dbp_cnt"))
 	if err != nil {
 		return nil
@@ -812,7 +1036,7 @@ func (c *HiveClient) Execute(ctx context.Context, database, sqlText string, limi
 		return nil, errors.New("没有可执行的 SQL 语句")
 	}
 	if db := strings.TrimSpace(database); db != "" {
-		if err := c.conn.Exec(ctx, "USE "+quoteHiveIdent(db)); err != nil {
+		if err := c.useDB(ctx, db); err != nil {
 			return nil, fmt.Errorf("use database: %w", err)
 		}
 	}
@@ -833,14 +1057,13 @@ func (c *HiveClient) Execute(ctx context.Context, database, sqlText string, limi
 					collectMax = offset + limit
 				}
 			}
-			rows, err := c.conn.Query(ctx, query)
-			if err != nil {
-				res.DurationMs = msSince(start)
-				res.Error = err.Error()
-				return append(out, res), nil
-			}
-			cols, dataRows, err := collectHiveRowsN(ctx, rows, collectMax)
-			rows.Close()
+			var cols []model.HiveColumn
+			var dataRows [][]*string
+			err := c.drainWithRetry(ctx, query, func(rows HiveRows) error {
+				var derr error
+				cols, dataRows, derr = collectHiveRowsN(ctx, rows, collectMax)
+				return derr
+			})
 			if err != nil {
 				res.DurationMs = msSince(start)
 				res.Error = err.Error()
@@ -862,7 +1085,7 @@ func (c *HiveClient) Execute(ctx context.Context, database, sqlText string, limi
 			}
 			res.Columns, res.Rows = cols, dataRows
 		} else {
-			if err := c.conn.Exec(ctx, stmt); err != nil {
+			if err := c.execWithHeal(ctx, stmt); err != nil {
 				res.DurationMs = msSince(start)
 				res.Error = err.Error()
 				return append(out, res), nil
@@ -1110,7 +1333,7 @@ func (c *HiveClient) validateCellEdit(ctx context.Context, database, table strin
 // countMatchedHiveRows counts the rows matched by the rendered WHERE clause
 // (preview 命中行数与执行同源)。
 func (c *HiveClient) countMatchedHiveRows(ctx context.Context, database, table, where string) (int64, error) {
-	rows, err := c.conn.Query(ctx, "SELECT COUNT(*) FROM "+quoteHiveIdent(database)+"."+quoteHiveIdent(table)+
+	rows, err := c.queryWithReconnect(ctx, "SELECT COUNT(*) FROM "+quoteHiveIdent(database)+"."+quoteHiveIdent(table)+
 		" WHERE "+where)
 	if err != nil {
 		return 0, fmt.Errorf("count matched rows: %w", err)
@@ -1164,7 +1387,7 @@ func (c *HiveClient) UpdateCell(ctx context.Context, database, table string, set
 	if err != nil {
 		return err
 	}
-	if err := c.conn.Exec(ctx, stmt); err != nil {
+	if err := c.execWithHeal(ctx, stmt); err != nil {
 		return fmt.Errorf("update cell: %w", err)
 	}
 	return nil
@@ -1203,7 +1426,7 @@ func (c *HiveClient) DeleteRow(ctx context.Context, database, table string, wher
 	if err != nil {
 		return err
 	}
-	if err := c.conn.Exec(ctx, stmt); err != nil {
+	if err := c.execWithHeal(ctx, stmt); err != nil {
 		return fmt.Errorf("delete row: %w", err)
 	}
 	return nil

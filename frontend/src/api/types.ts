@@ -257,6 +257,9 @@ export interface ProduceRequest {
   partition: number
   key: string
   value: string
+  // 压缩格式下拉框取值:空/none=不压缩(默认),可选 snappy/gzip/lz4/zstd
+  // (镜像 model.ProduceRequest.Compression)。
+  compression?: string
 }
 
 // One record inside a batch produce request (mirrors model.BatchProduceMessage).
@@ -270,6 +273,8 @@ export interface BatchProduceRequest {
   topic: string
   partition: number
   messages: BatchProduceMessage[]
+  // 整批共用同一压缩格式,语义同 ProduceRequest.compression。
+  compression?: string
 }
 
 // Per-message outcome of a batch produce; error is empty on success
@@ -794,6 +799,36 @@ export interface MysqlDeleteRowRequest {
 export interface MysqlDeleteRowPreview {
   statement: string
   matched_rows: number
+}
+
+// --- MySQL/TiDB 数据网格批量增删行(表浏览器与控制台共用,IDEA 风格) ---
+
+// 批量插入:columns 与 rows 内层按位置对齐;单元格值 null = SQL NULL;
+// 自增列传 null 后端自动剔除该列(交自增),NOT NULL 无默认且为 null 由
+// 后端报中文错误;全部行在单事务内执行,任一行失败整体回滚。
+export interface MysqlInsertRowsRequest {
+  connection_id: string
+  database: string
+  table: string
+  columns: string[]
+  rows: (string | null)[][]
+}
+
+export interface MysqlInsertRowsResult {
+  inserted_rows: number
+}
+
+// 批量删除:wheres 每项为一条待删行的主键定位(只允许主键列、值非 NULL,
+// 后端复用单行删除的同源校验);单事务逐行执行,失败整体回滚。
+export interface MysqlDeleteRowsRequest {
+  connection_id: string
+  database: string
+  table: string
+  wheres: MysqlCellValue[][]
+}
+
+export interface MysqlDeleteRowsResult {
+  deleted_rows: number
 }
 
 // --- MySQL/TiDB 表级 DDL/元数据(连接树右键:删除表/编辑字段/导出) ---
@@ -1341,6 +1376,7 @@ export interface HiveConfigShape {
   username?: string // nosasl 可省略
   password?: string // ldap 使用
   database?: string // 连接默认库(可选,空 = default)
+  transport?: 'binary' | 'http' // HiveServer2 传输方式(省略 = binary);服务端为 http 模式时必须选 http,否则连接报 EOF
   kerberos?: HiveKerberosConfig
 }
 

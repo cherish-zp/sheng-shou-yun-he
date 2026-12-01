@@ -1,14 +1,40 @@
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount, onMounted, type ComponentPublicInstance } from 'vue'
-import { ChevronDown, X } from 'lucide-vue-next'
+import { ChevronDown, Check, Minus, Plus, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { useToastStore } from '@/store/toast'
 import { buildInsertStatement, type InsertTarget } from '@/utils/insertSql'
+import { buildTsv, parseTsv } from '@/utils/tsv'
 import { CSV_MIME, JSONL_MIME, exportCsv, exportJsonl, exportResultXlsx, saveFile } from '@/utils/export'
 
 export interface ResultColumn {
   name: string
   type?: string
+}
+
+// IDEA 风格行编辑能力(全部为可选 prop,缺省 = 行为与不传时完全一致,其他
+// 控制台零改动)。pending 状态由调用方(控制台)持有,卡片只做渲染与转发:
+// pendingNewRows 附加渲染在主体行后(绿色,单元格点击进入行内输入,paste
+// TSV 矩形/键入都经 applyPaste 回写);pendingDeleteRows 为主体行待删下标
+// (红色删除线,复选框强制勾选并禁用);canCommit=false 时 ✓ 禁用,title 用
+// commitHint 说明原因;enabled=false(如生产安全模式)时整组按钮渲染禁用态。
+export interface ResultRowEdit {
+  /** false = 当前不可修改(生产安全模式等):按钮组渲染禁用态。 */
+  enabled: boolean
+  /** enabled=false 时按钮的禁用原因(title)。 */
+  disabledHint?: string
+  pendingNewRows: (string | null)[][]
+  pendingDeleteRows: number[]
+  canCommit: boolean
+  /** canCommit=false 的原因(✓ 按钮 title)。 */
+  commitHint: string
+  addRow: () => void
+  /** 把卡片当前勾选的主体行下标交给调用方标记待删。 */
+  removeSelected: (rows: number[]) => void
+  commit: () => void
+  discard: () => void
+  /** 把解析出的 TSV 矩形块从 (pendingRow, col) 锚点铺进待插入行。 */
+  applyPaste: (payload: { pendingRow: number; col: number; block: (string | null)[][] }) => void
 }
 
 // 单元格编辑态由父组件持有:draft 为进入编辑时的初值,输入框不受控,
@@ -40,8 +66,11 @@ const props = withDefaults(
      *  禁用且 title 展示原因;delete 在点击时回调(确认弹窗等逻辑在调用方)。
      *  缺省不渲染删除按钮。 */
     rowDelete?: { hint: (rowIndex: number) => string | null; delete: (rowIndex: number) => void }
+    /** IDEA 风格行编辑能力(+/−/✓/✕ 与 pending 行渲染);缺省不渲染按钮组,
+     *  其余行为不变。 */
+    rowEdit?: ResultRowEdit | null
   }>(),
-  { durationMs: null, insertTarget: null, error: null, editing: null, selectable: false, primaryKey: () => [], totalRows: null, rowDelete: undefined },
+  { durationMs: null, insertTarget: null, error: null, editing: null, selectable: false, primaryKey: () => [], totalRows: null, rowDelete: undefined, rowEdit: null },
 )
 
 const emit = defineEmits<{
@@ -110,11 +139,13 @@ async function copyText(text: string, okMsg: string): Promise<void> {
 
 const selected = ref<Set<number>>(new Set())
 
-// 行集变化(重新执行查询/翻页)后旧下标失效,清空选择。
+// 行集变化(重新执行查询/翻页)后旧下标失效,清空选择与矩形选择。
 watch(
   () => props.rows,
   () => {
     selected.value = new Set()
+    cellAnchor.value = null
+    cellEnd.value = null
   },
 )
 
@@ -129,6 +160,158 @@ const allSelected = computed(() => props.rows.length > 0 && selected.value.size 
 
 function toggleAll(): void {
   selected.value = allSelected.value ? new Set() : new Set(props.rows.map((_, i) => i))
+}
+
+// —— 行编辑(rowEdit 能力由调用方注入,缺省整段不生效) ——————
+
+// 该主体行是否已标记待删:复选框强制勾选并禁用,整行红色删除线。
+function isPendingDelete(rowIndex: number): boolean {
+  return props.rowEdit?.pendingDeleteRows.includes(rowIndex) ?? false
+}
+
+// − 把当前勾选的主体行下标交给调用方(跳过规则/NULL 主键过滤在控制台层)。
+function markSelectedForDelete(): void {
+  props.rowEdit?.removeSelected([...selected.value])
+}
+
+// —— pending 行的行内输入(单元格点击进入,paste/键入都经 applyPaste 回写)——
+
+const pendingCellEdit = ref<{ row: number; col: number } | null>(null)
+
+function openPendingCellEdit(pri: number, pci: number): void {
+  pendingCellEdit.value = { row: pri, col: pci }
+}
+
+function closePendingCellEdit(): void {
+  pendingCellEdit.value = null
+}
+
+// 原生 paste:读取 text/plain 解析为 TSV 矩形块,按锚点(pendingRow, col)交给
+// 调用方铺进待插入行;不使用 navigator.clipboard.readText(需授权且拿不到事件)。
+function onPendingPaste(pri: number, col: number, e: ClipboardEvent): void {
+  const text = e.clipboardData?.getData('text/plain')
+  if (text == null || text === '') return
+  e.preventDefault()
+  props.rowEdit?.applyPaste({ pendingRow: pri, col, block: parseTsv(text) })
+  closePendingCellEdit()
+}
+
+// 键入即时生效:单格以 1×1 块回写(空输入按 NULL,与单元格编辑约定一致)。
+function onPendingInput(pri: number, col: number, e: Event): void {
+  const value = (e.target as HTMLInputElement).value
+  props.rowEdit?.applyPaste({
+    pendingRow: pri,
+    col,
+    block: [[value === '' ? null : value]],
+  })
+}
+
+// 行集收缩(撤销/提交)后关闭行内输入,避免悬空下标;待删标记全部清空时
+// 同步清空勾选(标记期间复选框被强制勾选禁用,残留会误导下一次 −)。
+watch(
+  () => [props.rowEdit?.pendingNewRows.length ?? 0, props.rowEdit?.pendingDeleteRows.length ?? 0],
+  ([, delNow], [, delBefore]) => {
+    pendingCellEdit.value = null
+    if ((delBefore ?? 0) > 0 && (delNow ?? 0) === 0) selected.value = new Set()
+  },
+)
+
+// —— 矩形选择与 ⌘C 复制(点击单元格/行号 = 锚点,Shift+点击 = 扩展;无选中
+// 不拦截快捷键)。坐标系是「主体行 + pending 行」的合并网格,列只算数据列:
+// 行号/复选框/删除按钮列不在网格坐标系里,永不进入选区与复制内容。 ——
+
+const cellAnchor = ref<{ row: number; col: number } | null>(null)
+const cellEnd = ref<{ row: number; col: number } | null>(null)
+
+const gridRows = computed<(string | null)[][]>(() => [
+  ...props.rows,
+  ...(props.rowEdit?.pendingNewRows ?? []),
+])
+
+function cellRect(): { r1: number; r2: number; c1: number; c2: number } | null {
+  if (!cellAnchor.value || !cellEnd.value) return null
+  return {
+    r1: Math.min(cellAnchor.value.row, cellEnd.value.row),
+    r2: Math.max(cellAnchor.value.row, cellEnd.value.row),
+    c1: Math.min(cellAnchor.value.col, cellEnd.value.col),
+    c2: Math.max(cellAnchor.value.col, cellEnd.value.col),
+  }
+}
+
+function inCellSelection(row: number, col: number): boolean {
+  const rect = cellRect()
+  return rect != null && row >= rect.r1 && row <= rect.r2 && col >= rect.c1 && col <= rect.c2
+}
+
+function onCellClick(row: number, col: number, e: MouseEvent): void {
+  if (!props.rowEdit) return
+  if (e.shiftKey && cellAnchor.value) {
+    cellEnd.value = { row, col }
+  } else {
+    cellAnchor.value = { row, col }
+    cellEnd.value = { row, col }
+  }
+}
+
+// pending 行单击进入行内输入;Shift+点击则并入矩形选择。
+function onPendingCellClick(pri: number, col: number, e: MouseEvent): void {
+  if (!props.rowEdit) return
+  if (e.shiftKey && cellAnchor.value) {
+    cellEnd.value = { row: props.rows.length + pri, col }
+    return
+  }
+  openPendingCellEdit(pri, col)
+}
+
+// 行号点击 = 整行选区快捷方式(通用能力,不依赖 rowEdit):把矩形选区设为
+// 该行全部数据列。Shift+点击另一行号 = 行区间多选,覆盖起止行所有数据列
+// (宽度取区间内最宽行;行长短于宽度的行复制时按自身长度切片)。
+function onRowNumClick(gridRow: number, e: MouseEvent): void {
+  if (e.shiftKey && cellAnchor.value) {
+    const r1 = Math.min(cellAnchor.value.row, gridRow)
+    const r2 = Math.max(cellAnchor.value.row, gridRow)
+    cellEnd.value = { row: gridRow, col: Math.max(0, rowRangeWidth(r1, r2) - 1) }
+  } else {
+    cellAnchor.value = { row: gridRow, col: 0 }
+    cellEnd.value = { row: gridRow, col: Math.max(0, (gridRows.value[gridRow]?.length ?? 0) - 1) }
+  }
+}
+
+function rowRangeWidth(r1: number, r2: number): number {
+  let w = 0
+  for (let r = r1; r <= r2; r++) w = Math.max(w, gridRows.value[r]?.length ?? 0)
+  return w
+}
+
+function onRootKeydown(e: KeyboardEvent): void {
+  if (!((e.metaKey || e.ctrlKey) && (e.key === 'c' || e.key === 'C'))) return
+  const rect = cellRect()
+  if (!rect) return // 无选中:不拦截,放行默认复制行为
+  e.preventDefault()
+  const block = gridRows.value
+    .slice(rect.r1, rect.r2 + 1)
+    .map((row) => row.slice(rect.c1, rect.c2 + 1))
+  void copyText(buildTsv(block), '已复制 TSV')
+}
+
+// document 级 ⌘V:行号选中的 pending 行作为整行粘贴锚点(DataGrip 式「选中
+// 行 → 直接粘贴」)。clipboard 文本经 parseTsv 解析:单行只铺锚点行,多行由
+// rowEdit.applyPaste 的铺块语义一次追加多条 pending 行。仅 rowEdit 存在且
+// enabled 时生效;事件 target 是 INPUT/TEXTAREA 时跳过(pending 单元格 input
+// 的原生 paste 是另一条已有路径,二者不得重复触发);选区未锚定 pending 行时
+// 不拦截默认行为。
+function onDocPaste(e: ClipboardEvent): void {
+  const re = props.rowEdit
+  if (!re || !re.enabled) return
+  const target = e.target as HTMLElement | null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+  const pri = cellAnchor.value ? cellAnchor.value.row - props.rows.length : -1
+  if (pri < 0 || pri >= re.pendingNewRows.length) return
+  const text = e.clipboardData?.getData('text/plain')
+  if (text == null || text === '') return
+  e.preventDefault()
+  re.applyPaste({ pendingRow: pri, col: 0, block: parseTsv(text) })
+  closePendingCellEdit()
 }
 
 // —— INSERT 选项(下拉开关,持久化 localStorage)——
@@ -197,8 +380,14 @@ function onDocClick(e: MouseEvent): void {
   }
 }
 
-onMounted(() => document.addEventListener('click', onDocClick))
-onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
+onMounted(() => {
+  document.addEventListener('click', onDocClick)
+  document.addEventListener('paste', onDocPaste)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick)
+  document.removeEventListener('paste', onDocPaste)
+})
 
 // 行号列不导出/不复制;null 导出为空单元格。
 function exportColumns() {
@@ -318,7 +507,7 @@ function onRowDelete(rowIndex: number): void {
   <!-- DBX 皮肤:卡片圆角描边 bg-card,头部摘要区 bg-muted/40;操作区全部
        Button(ghost 小号)。flex:none:结果卡内含 overflow:auto 的表格,禁
        收缩后超出部分交给外层容器滚动(见下方注释保留)。 -->
-  <div class="flex flex-none flex-col overflow-hidden rounded-lg border border-border bg-card" data-test="result-card">
+  <div class="flex flex-none flex-col overflow-hidden rounded-lg border border-border bg-card" data-test="result-card" @keydown="onRootKeydown">
     <div class="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
       <span class="size-2 shrink-0 rounded-full" :class="dotClass" data-test="result-status-dot"></span>
       <div
@@ -332,6 +521,54 @@ function onRowDelete(rowIndex: number): void {
       </div>
       <span class="shrink-0 font-mono text-xs tabular-nums whitespace-nowrap text-muted-foreground" data-test="result-meta">{{ metaText }}</span>
       <div class="actions flex shrink-0 items-center gap-1">
+        <!-- IDEA 风格行编辑按钮组:仅 rowEdit 存在时渲染;enabled=false
+             (生产安全模式等)渲染整组禁用态,disabledHint 作为 title。 -->
+        <template v-if="rowEdit">
+          <Button
+            variant="ghost"
+            size="sm"
+            class="h-7 w-7 p-0"
+            data-test="btn-row-add"
+            :disabled="!rowEdit.enabled"
+            :title="rowEdit.enabled ? '新增行' : rowEdit.disabledHint"
+            @click="rowEdit.addRow()"
+          >
+            <Plus class="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="h-7 w-7 p-0"
+            data-test="btn-row-delete-selected"
+            :disabled="!rowEdit.enabled || primaryKey.length === 0"
+            :title="!rowEdit.enabled ? rowEdit.disabledHint : primaryKey.length === 0 ? '未识别到主键列,无法定位待删行' : '删除勾选行'"
+            @click="markSelectedForDelete"
+          >
+            <Minus class="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="h-7 w-7 p-0"
+            data-test="btn-rows-commit"
+            :disabled="!rowEdit.enabled || !rowEdit.canCommit"
+            :title="!rowEdit.enabled ? rowEdit.disabledHint : !rowEdit.canCommit ? rowEdit.commitHint : '提交更改'"
+            @click="rowEdit.commit()"
+          >
+            <Check class="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="h-7 w-7 p-0"
+            data-test="btn-rows-discard"
+            :disabled="!rowEdit.enabled || (rowEdit.pendingNewRows.length === 0 && rowEdit.pendingDeleteRows.length === 0)"
+            :title="!rowEdit.enabled ? rowEdit.disabledHint : '撤销未提交更改'"
+            @click="rowEdit.discard()"
+          >
+            <X class="size-3.5" />
+          </Button>
+        </template>
         <span v-if="selected.size > 0" class="shrink-0 text-xs tabular-nums whitespace-nowrap text-primary" data-test="selected-count">
           已选 {{ selected.size }} 行
         </span>
@@ -436,18 +673,23 @@ function onRowDelete(rowIndex: number): void {
             v-for="(row, ri) in rows"
             :key="ri"
             class="group border-b border-border transition-colors last:border-b-0 hover:bg-accent/50"
-            :class="{ 'bg-accent/40': selected.has(ri) }"
+            :class="{ 'bg-accent/40': selected.has(ri), 'bg-destructive/10': isPendingDelete(ri) }"
             data-test="result-row"
           >
-            <td class="rownum bg-muted/40 px-2 py-1 text-right align-middle text-muted-foreground">{{ ri + 1 }}</td>
+            <!-- 行号点击 = 选中整行(Shift+点击行区间);行号本身不进选区/复制。 -->
+            <td
+              class="rownum cursor-pointer bg-muted/40 px-2 py-1 text-right align-middle text-muted-foreground"
+              data-test="row-num"
+              @click="onRowNumClick(ri, $event)"
+            >{{ ri + 1 }}</td>
             <!-- 行首删除:危险色小按钮,悬停所在行时显现;禁用原因由调用方 hint 给出。 -->
             <td v-if="rowDelete" class="row-action px-2 py-1 text-center align-middle">
               <button
                 type="button"
                 class="row-del inline-flex size-5 items-center justify-center rounded-sm border border-destructive/50 bg-transparent text-destructive opacity-0 transition-opacity hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-40 group-hover:opacity-100"
                 data-test="btn-row-delete"
-                :disabled="rowDeleteDisabled(ri)"
-                :title="rowDeleteHint(ri)"
+                :disabled="rowDeleteDisabled(ri) || isPendingDelete(ri)"
+                :title="isPendingDelete(ri) ? '已标记待删除' : rowDeleteHint(ri)"
                 @click="onRowDelete(ri)"
               >
                 <X class="size-3" />
@@ -457,8 +699,10 @@ function onRowDelete(rowIndex: number): void {
               <input
                 type="checkbox"
                 data-test="row-check"
-                :checked="selected.has(ri)"
-                class="cursor-pointer align-middle accent-primary"
+                :checked="isPendingDelete(ri) || selected.has(ri)"
+                :disabled="isPendingDelete(ri)"
+                :title="isPendingDelete(ri) ? '已标记待删除' : undefined"
+                class="cursor-pointer align-middle accent-primary disabled:cursor-not-allowed disabled:opacity-60"
                 @change="toggleRow(ri)"
               />
             </td>
@@ -466,8 +710,15 @@ function onRowDelete(rowIndex: number): void {
               v-for="(cell, ci) in row"
               :key="ci"
               class="cell max-w-[360px] truncate px-2 py-1 text-left align-middle whitespace-nowrap"
-              :class="{ 'cell-editing relative': isEditing(ri, ci) }"
+              :class="[
+                { 'cell-editing relative': isEditing(ri, ci) },
+                isPendingDelete(ri) ? 'line-through decoration-destructive/60 text-destructive/70' : '',
+                inCellSelection(ri, ci) ? 'bg-primary/10' : '',
+              ]"
               :title="cell == null ? 'NULL' : cell"
+              :tabindex="rowEdit ? 0 : undefined"
+              data-test="result-cell"
+              @click="onCellClick(ri, ci, $event)"
               @dblclick="onCellDblclick(ri, ci, $event)"
             >
               <!-- 编辑输入框:绝对定位浮层,尺寸由双击时记录的 td 像素宽高内联
@@ -487,6 +738,51 @@ function onRowDelete(rowIndex: number): void {
                 @keydown.enter.prevent="onEditCommit"
                 @keydown.esc.prevent="emit('edit-cancel')"
                 @blur="onEditBlur"
+              />
+              <template v-else>{{ cell ?? '' }}</template>
+            </td>
+          </tr>
+          <!-- 待插入行(rowEdit.pendingNewRows):绿色底色,单元格单击进入行内
+               输入,粘贴 TSV 矩形/键入经 applyPaste 回写调用方的 pending 状态。 -->
+          <tr
+            v-for="(prow, pri) in rowEdit?.pendingNewRows ?? []"
+            :key="`pending-${pri}`"
+            class="group border-b border-border bg-success/10 transition-colors last:border-b-0 hover:bg-accent/50"
+            data-test="pending-row"
+          >
+            <!-- pending 行行号点击:整行选区并成为 ⌘V 整行粘贴的锚点。 -->
+            <td
+              class="rownum cursor-pointer px-2 py-1 text-right align-middle text-muted-foreground"
+              data-test="row-num"
+              @click="onRowNumClick(rows.length + pri, $event)"
+            >{{ rows.length + pri + 1 }}</td>
+            <td v-if="rowDelete" class="row-action"></td>
+            <td v-if="selectable" class="checkcell"></td>
+            <td
+              v-for="(cell, pci) in prow"
+              :key="pci"
+              class="cell max-w-[360px] cursor-text truncate px-2 py-1 text-left align-middle whitespace-nowrap"
+              :class="inCellSelection(rows.length + pri, pci) ? 'bg-primary/10' : ''"
+              :title="cell == null ? 'NULL' : cell"
+              :tabindex="rowEdit ? 0 : undefined"
+              data-test="result-cell"
+              @click="onPendingCellClick(pri, pci, $event)"
+            >
+              <input
+                v-if="pendingCellEdit && pendingCellEdit.row === pri && pendingCellEdit.col === pci"
+                :ref="focusEditor"
+                class="w-full min-w-[60px] rounded-[4px] border border-primary/40 bg-popover px-1.5 py-0.5 font-mono text-xs text-foreground outline-none ring-2 ring-primary/15"
+                data-test="pending-cell-input"
+                spellcheck="false"
+                autocapitalize="off"
+                autocorrect="off"
+                autocomplete="off"
+                :value="prow[pci] ?? ''"
+                @paste="onPendingPaste(pri, pci, $event)"
+                @input="onPendingInput(pri, pci, $event)"
+                @keydown.enter.prevent="closePendingCellEdit"
+                @keydown.esc.prevent="closePendingCellEdit"
+                @blur="closePendingCellEdit"
               />
               <template v-else>{{ cell ?? '' }}</template>
             </td>

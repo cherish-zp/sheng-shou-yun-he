@@ -638,10 +638,45 @@ type fakeMysqlDrvConn struct {
 	// (空行集 → tableMeta 报 not found)。
 	engineByTable map[string]string
 	engineQueries int
+	// fullColsByTable 按 "schema.table" 给出 information_schema.columns 全量形状
+	// (column_name, column_type, data_type, is_nullable, column_default, extra,
+	// column_comment, column_key)的预置行,供插入校验的完整列定义查询桩应答;
+	// 与主键查询(4 列形状)同表不同列集,按语句含 is_nullable 分流,调用计数
+	// 单独记在 fullColQueries,不与 pkArgs 混用。
+	fullColsByTable map[string][][]driver.Value
+	fullColQueries  int
+	// execErrAt 是按次序的 Exec 失败注入:第 execErrAt 次(0 起)Exec 返回
+	// execErr(模拟批量写入中某行失败);execErr 为 nil 时永不失败。execCount
+	// 记录已执行的 Exec 次数(含 USE 之外的全部语句)。
+	execErrAt int
+	execErr   error
+	execCount int
+	// execArgs 与 execs 一一对应,记录每次 Exec 收到的参数副本,供参数化
+	// 语句的传参断言。
+	execArgs [][]driver.Value
+	// txs 记录 BeginTx 开启的事务及其 Commit/Rollback 结果,供事务路径断言。
+	txs []*fakeMysqlDrvTx
 	// countQueries/dataQueries 记录业务查询(非 information_schema、非 SHOW
 	// INDEX)中 COUNT(*) 与普通查询的条数,供浏览缓存的命中断言。
 	countQueries int
 	dataQueries  int
+}
+
+// fakeMysqlDrvTx 记录 Commit/Rollback 调用:批量写入的全有或全无语义靠它断言。
+type fakeMysqlDrvTx struct {
+	committed  bool
+	rolledBack bool
+}
+
+func (t *fakeMysqlDrvTx) Commit() error   { t.committed = true; return nil }
+func (t *fakeMysqlDrvTx) Rollback() error { t.rolledBack = true; return nil }
+
+// BeginTx 实现 driver.ConnBeginTx:database/sql 检测到该接口即优先于 Begin()
+// 使用,原 Begin 的「不支持事务」路径保持不动,现有测试不受影响。
+func (c *fakeMysqlDrvConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	tx := &fakeMysqlDrvTx{}
+	c.txs = append(c.txs, tx)
+	return tx, nil
 }
 
 // pkResultRows 把桩数据渲染成 information_schema.columns 形状的结果集
@@ -680,11 +715,20 @@ type fakeMysqlDrvStmt struct {
 
 func (s *fakeMysqlDrvStmt) Close() error  { return nil }
 func (s *fakeMysqlDrvStmt) NumInput() int { return -1 }
-func (s *fakeMysqlDrvStmt) Exec([]driver.Value) (driver.Result, error) {
+func (s *fakeMysqlDrvStmt) Exec(args []driver.Value) (driver.Result, error) {
 	if strings.HasPrefix(strings.ToUpper(s.query), "USE ") && s.conn.useErr != nil {
 		return nil, s.conn.useErr
 	}
+	s.conn.execCount++
+	at := s.conn.execErrAt
+	if s.conn.execErr != nil && (at < 0 || at == s.conn.execCount-1) {
+		// 按次序失败注入:失败语句同样入账(尝试过即记录),便于断言第几行。
+		s.conn.execs = append(s.conn.execs, s.query)
+		s.conn.execArgs = append(s.conn.execArgs, append([]driver.Value{}, args...))
+		return nil, s.conn.execErr
+	}
 	s.conn.execs = append(s.conn.execs, s.query)
+	s.conn.execArgs = append(s.conn.execArgs, append([]driver.Value{}, args...))
 	return driver.RowsAffected(0), nil
 }
 func (s *fakeMysqlDrvStmt) Query(args []driver.Value) (driver.Rows, error) {
@@ -693,6 +737,21 @@ func (s *fakeMysqlDrvStmt) Query(args []driver.Value) (driver.Rows, error) {
 	}
 	// information_schema 主键查询由桩应答,不记入业务 queries。
 	if strings.Contains(s.query, "information_schema.columns") {
+		// 全量列定义查询(插入校验)与主键元数据查询同表不同列集:按语句含
+		// is_nullable 分流,各自的调用计数分开记,互不污染。
+		if strings.Contains(s.query, "is_nullable") {
+			s.conn.fullColQueries++
+			var vals [][]driver.Value
+			if len(args) >= 2 {
+				key := args[0].(string) + "." + args[1].(string)
+				vals = s.conn.fullColsByTable[key]
+			}
+			return &fakeMysqlDrvRows{
+				cols: []string{"column_name", "column_type", "data_type", "is_nullable",
+					"column_default", "extra", "column_comment", "column_key"},
+				vals: vals,
+			}, nil
+		}
 		s.conn.pkArgs = append(s.conn.pkArgs, args)
 		if s.conn.pkErr != nil {
 			return nil, s.conn.pkErr

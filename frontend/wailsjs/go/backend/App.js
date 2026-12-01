@@ -334,6 +334,10 @@ export function MysqlDeleteRow(arg1) {
   return window['go']['backend']['App']['MysqlDeleteRow'](arg1);
 }
 
+export function MysqlDeleteRows(arg1) {
+  return window['go']['backend']['App']['MysqlDeleteRows'](arg1);
+}
+
 export function MysqlDropTable(arg1) {
   return window['go']['backend']['App']['MysqlDropTable'](arg1);
 }
@@ -344,6 +348,10 @@ export function MysqlExecute(arg1) {
 
 export function MysqlExportTable(arg1) {
   return window['go']['backend']['App']['MysqlExportTable'](arg1);
+}
+
+export function MysqlInsertRows(arg1) {
+  return window['go']['backend']['App']['MysqlInsertRows'](arg1);
 }
 
 export function MysqlPageRows(arg1) {

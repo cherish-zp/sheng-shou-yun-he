@@ -98,6 +98,7 @@ function createDefaultForm() {
     hiveHost: '',
     hivePort: 10000,
     hiveAuthMode: 'nosasl' as HiveConfigShape['auth_mode'],
+    hiveTransport: 'binary' as HiveConfigShape['transport'],
     hiveUsername: '',
     hivePassword: '',
     hiveDatabase: '',
@@ -164,6 +165,7 @@ function pickType(t: CardType): void {
   } else if (t === 'hive') {
     form.hivePort = 10000
     form.hiveAuthMode = 'nosasl'
+    form.hiveTransport = 'binary'
   }
 }
 
@@ -241,6 +243,7 @@ function fillFrom(conn: Connection): void {
     form.hivePort = cfg.port
     // 旧配置缺省 auth_mode 时按 nosasl 回填。
     form.hiveAuthMode = cfg.auth_mode ?? 'nosasl'
+    form.hiveTransport = cfg.transport ?? 'binary'
     form.hiveUsername = cfg.username ?? ''
     form.hivePassword = cfg.password ?? ''
     form.hiveDatabase = cfg.database ?? ''
@@ -397,6 +400,8 @@ const config = computed<KafkaConfig | RedisConfigShape | CHConfigShape | MysqlCo
       host: form.hiveHost,
       port: Number(form.hivePort) || 0,
       auth_mode: form.hiveAuthMode,
+      // 二进制为默认值时省略字段(与后端 omitempty 语义一致),http 必须显式。
+      ...(form.hiveTransport === 'http' ? { transport: 'http' as const } : {}),
       ...(form.hiveAuthMode === 'ldap' ? { username: form.hiveUsername, password: form.hivePassword } : {}),
       ...(form.hiveDatabase.trim() !== '' ? { database: form.hiveDatabase.trim() } : {}),
       ...(form.hiveAuthMode === 'kerberos'
@@ -730,6 +735,14 @@ function close(): void {
                 <option value="nosasl">无认证</option>
                 <option value="ldap">LDAP</option>
                 <option value="kerberos">Kerberos</option>
+              </select>
+            </div>
+            <div class="field flex flex-col gap-1.5">
+              <Label class="text-xs font-medium text-muted-foreground">传输方式</Label>
+              <!-- 无认证连接报 EOF 的常见根因:服务端为 http 传输模式,切到 HTTP 即可 -->
+              <select v-model="form.hiveTransport" :class="SELECT_CLS" data-test="hive-transport">
+                <option value="binary">二进制(默认)</option>
+                <option value="http">HTTP</option>
               </select>
             </div>
             <div class="field flex flex-col gap-1.5">

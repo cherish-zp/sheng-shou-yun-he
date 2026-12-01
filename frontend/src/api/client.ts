@@ -94,6 +94,10 @@ import type {
   MysqlExportTableResult,
   MysqlDeleteRowRequest,
   MysqlDeleteRowPreview,
+  MysqlInsertRowsRequest,
+  MysqlInsertRowsResult,
+  MysqlDeleteRowsRequest,
+  MysqlDeleteRowsResult,
   PostgresConfigShape,
   PostgresListSchemasRequest,
   PostgresListTablesRequest,
@@ -254,6 +258,10 @@ export interface Api {
   // 可选成员(既有 fake 零改动);调用方用可选链(?.)访问。
   mysqlPreviewDeleteRow?(req: MysqlDeleteRowRequest): Promise<MysqlDeleteRowPreview>
   mysqlDeleteRow?(req: MysqlDeleteRowRequest): Promise<void>
+  // 数据网格批量增删行(IDEA 风格 +/−/确定):Wails 绑定已生成,仍声明为
+  // 可选成员(既有 fake 零改动);调用方用可选链(?.)访问。单事务全有或全无。
+  mysqlInsertRows?(req: MysqlInsertRowsRequest): Promise<MysqlInsertRowsResult>
+  mysqlDeleteRows?(req: MysqlDeleteRowsRequest): Promise<MysqlDeleteRowsResult>
   // 表级 DDL/元数据(连接树右键菜单):接口侧声明为可选成员(既有 fake 零
   // 改动),Wails 绑定已由 wails generate 生成;调用方用可选链(?.)访问。
   mysqlDropTable?(req: MysqlDropTableRequest): Promise<void>
@@ -439,6 +447,8 @@ export class WailsApi implements Api {
   mysqlTruncateTable = (req: MysqlTruncateTableRequest): Promise<void> => call('MysqlTruncateTable', req)
   mysqlPreviewDeleteRow = (req: MysqlDeleteRowRequest): Promise<MysqlDeleteRowPreview> => call('MysqlPreviewDeleteRow', req)
   mysqlDeleteRow = (req: MysqlDeleteRowRequest): Promise<void> => call('MysqlDeleteRow', req)
+  mysqlInsertRows = (req: MysqlInsertRowsRequest): Promise<MysqlInsertRowsResult> => call('MysqlInsertRows', req)
+  mysqlDeleteRows = (req: MysqlDeleteRowsRequest): Promise<MysqlDeleteRowsResult> => call('MysqlDeleteRows', req)
   mysqlDropTable = (req: MysqlDropTableRequest): Promise<void> => call('MysqlDropTable', req)
   mysqlTableColumns = (req: MysqlTableColumnsRequest): Promise<MysqlTableColumnsResult> => call('MysqlTableColumns', req)
   mysqlAlterTable = (req: MysqlAlterTableRequest): Promise<void> => call('MysqlAlterTable', req)

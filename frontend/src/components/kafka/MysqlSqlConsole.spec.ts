@@ -4,9 +4,10 @@ import { nextTick } from 'vue'
 import { EditorView } from '@codemirror/view'
 import { createPinia, setActivePinia } from 'pinia'
 import { QUERY_DIR_KEY } from '@/utils/queryDir'
-import { setApi, type Api } from '@/api/client'
+import { setApi, WailsApi, type Api } from '@/api/client'
 import { useQueryFiles } from '@/composables/queryFiles'
 import { useTabsStore, type Tab } from '@/store/tabs'
+import { useToastStore } from '@/store/toast'
 import SqlEditor from '@/components/common/SqlEditor.vue'
 import SqlResultCard from '@/components/common/SqlResultCard.vue'
 import MysqlSqlConsole from './MysqlSqlConsole.vue'
@@ -192,6 +193,9 @@ describe('MysqlSqlConsole', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    // api 注入重置为默认 WailsApi(经 mock 的 wailsjs App 转发):行编辑等
+    // describe 会 setApi 注入 fake,这里兜底避免跨用例串扰。
+    setApi(new WailsApi())
     // clearAllMocks 只清调用记录,这里统一恢复默认实现隔离用例。
     app.MysqlExecute.mockImplementation(async () => [] as MysqlStatementResult[])
     app.ListMysqlTables.mockImplementation(async () => [])
@@ -555,6 +559,23 @@ describe('MysqlSqlConsole', () => {
     await waitForCards(wrapper2, 1)
     expect((wrapper2.find('[data-test="results-pane"]').element as HTMLElement).style.height).toBe('384px')
     wrapper2.unmount()
+  })
+
+  it('结果区通栏:results-pane 与分隔条同款 -mx-4 横向贴边,去圆角,顶部分隔线保留', async () => {
+    app.MysqlExecute.mockImplementation(withSystemGuard(echoResult))
+    const wrapper = mount(MysqlSqlConsole, {
+      props: { tabId: 'm-tab1', connectionId: 'm1', database: 'shop' },
+    })
+    await typeSql(wrapper, 'SELECT 1')
+    await wrapper.find('[data-test="btn-mysql-run"]').trigger('click')
+    await waitForCards(wrapper, 1)
+    const pane = wrapper.find('[data-test="results-pane"]')
+    expect(pane.classes()).toContain('-mx-4')
+    expect(pane.classes()).not.toContain('rounded-lg')
+    expect(pane.classes()).toContain('border')
+    // 与分隔条通栏对齐。
+    expect(wrapper.find('[data-test="console-splitter"]').classes()).toContain('-mx-4')
+    wrapper.unmount()
   })
 
   // --- 语句状态标记 ------------------------------------------------------------
@@ -1843,6 +1864,391 @@ describe('MysqlSqlConsole', () => {
       expect(wrapper.find('[data-test="result-pager"]').attributes('title')).toBe(
         '跨页分页由数据库 ORDER BY 保证顺序;无排序查询顺序以数据库返回为准',
       )
+      wrapper.unmount()
+    })
+  })
+
+  // --- IDEA 风格结果行编辑(+ 新增 / − 删除 / ✓ 提交 / ✕ 撤销) --------------------
+  describe('结果行编辑(+ 新增 / − 删除 / ✓ 提交 / ✕ 撤销)', () => {
+    // 可编辑结果:单表 SELECT + 主键 + 来源库表;4 列含「NOT NULL 无默认」的
+    // id 与「有默认值」的 note,分别覆盖必填拦截与 emptyRow 预填。
+    const editableSelect = (sql = 'SELECT * FROM users WHERE id > 0 LIMIT 10'): MysqlStatementResult => ({
+      sql,
+      duration_ms: 5,
+      columns: [
+        { name: 'id', type: 'int' },
+        { name: 'name', type: 'varchar' },
+        { name: 'age', type: 'int' },
+        { name: 'note', type: 'varchar' },
+      ],
+      rows: [
+        ['1', 'alice', '30', null],
+        ['2', 'bob', '25', 'x'],
+      ],
+      primary_key: ['id'],
+      source_database: 'shop',
+      source_table: 'users',
+    })
+
+    // mysqlTableColumns 返回的列定义:note 有默认值 'n/a',id NOT NULL 无默认。
+    const tableColumns = [
+      { name: 'id', column_type: 'int', data_type: 'int', nullable: false, default_value: null, extra: '', comment: '', is_primary_key: true },
+      { name: 'name', column_type: 'varchar(64)', data_type: 'varchar', nullable: false, default_value: null, extra: '', comment: '', is_primary_key: false },
+      { name: 'age', column_type: 'int', data_type: 'int', nullable: true, default_value: null, extra: '', comment: '', is_primary_key: false },
+      { name: 'note', column_type: 'varchar(64)', data_type: 'varchar', nullable: true, default_value: 'n/a', extra: '', comment: '', is_primary_key: false },
+    ]
+
+    // 行编辑 API fake(经 setApi 注入):mysqlTableColumns / mysqlInsertRows /
+    // mysqlDeleteRows / getAppSettings 全部可按用例覆盖。
+    function rowEditApi(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+      return {
+        getAppSettings: vi.fn(async () => ({ readonly_mode: false })),
+        mysqlTableColumns: vi.fn(async () => ({ columns: tableColumns, ddl: 'CREATE TABLE `users` ()' })),
+        mysqlInsertRows: vi.fn(async () => ({ inserted_rows: 1 })),
+        mysqlDeleteRows: vi.fn(async () => ({ deleted_rows: 2 })),
+        ...overrides,
+      }
+    }
+
+    // 挂载并执行脚本;MysqlExecute 按语句分发:整段脚本 → 全部结果,单条语句 →
+    // 该条结果(供提交成功后的同页刷新重放)。
+    async function mountRowEdit(
+      results: MysqlStatementResult[] = [editableSelect()],
+      apiOverrides: Record<string, unknown> = {},
+    ): Promise<{ wrapper: VueWrapper; api: Record<string, unknown> }> {
+      const api = rowEditApi(apiOverrides)
+      setApi(api as unknown as Api)
+      app.MysqlExecute.mockImplementation(
+        withSystemGuard(async (req: { sql: string }) => {
+          if (req.sql === results.map((r) => r.sql).join('; ')) return results
+          if (req.sql === results[0].sql) return [results[0]]
+          return []
+        }),
+      )
+      const wrapper = mount(MysqlSqlConsole, {
+        props: { tabId: 'm-tab1', connectionId: 'm1', database: 'shop' },
+      })
+      await typeSql(wrapper, results.map((r) => r.sql).join('; '))
+      await wrapper.find('[data-test="btn-mysql-run"]').trigger('click')
+      await waitForTabs(wrapper, results.length)
+      return { wrapper, api }
+    }
+
+    // 返回类型交由推断(VueWrapper<SqlResultCard 实例>),保留 props() 的键类型。
+    function card(wrapper: VueWrapper) {
+      return resultCards(wrapper)[0]
+    }
+
+    function rowEditProp(wrapper: VueWrapper): {
+      pendingNewRows: (string | null)[][]
+      pendingDeleteRows: number[]
+      canCommit: boolean
+      commitHint: string
+    } {
+      return card(wrapper).props('rowEdit') as unknown as {
+        pendingNewRows: (string | null)[][]
+        pendingDeleteRows: number[]
+        canCommit: boolean
+        commitHint: string
+      }
+    }
+
+    // 点击 + 新增一行(等待列定义加载完成)。
+    async function addRow(wrapper: VueWrapper): Promise<void> {
+      await card(wrapper).find('[data-test="btn-row-add"]').trigger('click')
+      await flushPromises()
+    }
+
+    // 向 pending 行第 col 列的行内输入框派发带 clipboardData 的 paste 事件。
+    async function pasteInto(wrapper: VueWrapper, col: number, text: string): Promise<void> {
+      const cells = card(wrapper).find('[data-test="pending-row"]').findAll('[data-test="result-cell"]')
+      await cells[col].trigger('click')
+      const input = card(wrapper).find('[data-test="pending-cell-input"]')
+      const evt = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(evt, 'clipboardData', { value: { getData: () => text } })
+      ;(input.element as HTMLInputElement).dispatchEvent(evt)
+      await nextTick()
+    }
+
+    // 新增一行并把 values 铺进整行(TSV 粘贴,null → <null>)。
+    async function fillRow(wrapper: VueWrapper, values: (string | null)[]): Promise<void> {
+      await addRow(wrapper)
+      await pasteInto(wrapper, 0, values.map((v) => (v === null ? '<null>' : v)).join('\t'))
+    }
+
+    it('非单表结果不传 rowEdit,卡片不渲染行编辑按钮', async () => {
+      const join: MysqlStatementResult = {
+        sql: 'SELECT a.id FROM users a JOIN orders b ON a.uid = b.id',
+        duration_ms: 1,
+        columns: [{ name: 'id', type: 'int' }],
+        rows: [['x']],
+      }
+      const { wrapper } = await mountRowEdit([join])
+      expect(card(wrapper).props('rowEdit')).toBeNull()
+      expect(card(wrapper).find('[data-test="btn-row-add"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('点击 +:首次拉表列定义,pending 行预填默认值(note=n/a);再次 + 不重复拉取', async () => {
+      const { wrapper, api } = await mountRowEdit()
+      await addRow(wrapper)
+      expect(api.mysqlTableColumns).toHaveBeenCalledWith({ connection_id: 'm1', database: 'shop', table: 'users' })
+      expect(rowEditProp(wrapper).pendingNewRows).toEqual([[null, null, null, 'n/a']])
+      expect(card(wrapper).find('[data-test="pending-row"]').exists()).toBe(true)
+      await addRow(wrapper)
+      expect(api.mysqlTableColumns).toHaveBeenCalledTimes(1)
+      expect(rowEditProp(wrapper).pendingNewRows).toHaveLength(2)
+      wrapper.unmount()
+    })
+
+    it('无主键结果:+ 仍可用(插入不需要主键),− 禁用(无法定位待删行)', async () => {
+      const noPk = { ...editableSelect(), primary_key: [] }
+      const { wrapper } = await mountRowEdit([noPk])
+      await addRow(wrapper)
+      expect(rowEditProp(wrapper).pendingNewRows).toHaveLength(1)
+      const minus = card(wrapper).find('[data-test="btn-row-delete-selected"]')
+      expect(minus.attributes('disabled')).toBeDefined()
+      wrapper.unmount()
+    })
+
+    it('pending 单元格粘贴 1 行 4 列 TSV,按锚点列铺进新行', async () => {
+      const { wrapper } = await mountRowEdit()
+      await addRow(wrapper)
+      await pasteInto(wrapper, 0, '9\tcarol\t31\thi')
+      expect(rowEditProp(wrapper).pendingNewRows).toEqual([['9', 'carol', '31', 'hi']])
+      wrapper.unmount()
+    })
+
+    it('新行缺 NOT NULL 无默认列(id)时 ✓ 禁用,commitHint 列出缺失列', async () => {
+      const { wrapper } = await mountRowEdit()
+      await addRow(wrapper)
+      const re = rowEditProp(wrapper)
+      expect(re.canCommit).toBe(false)
+      expect(re.commitHint).toContain('id')
+      const btn = card(wrapper).find('[data-test="btn-rows-commit"]')
+      expect(btn.attributes('disabled')).toBeDefined()
+      expect(btn.attributes('title')).toContain('id')
+      wrapper.unmount()
+    })
+
+    it('✓ 确定:插入成功后 toast、同页刷新重放并清空 pending 新行', async () => {
+      const { wrapper, api } = await mountRowEdit()
+      await fillRow(wrapper, ['9', 'carol', '31', 'hi'])
+      const execBefore = app.MysqlExecute.mock.calls.length
+      await card(wrapper).find('[data-test="btn-rows-commit"]').trigger('click')
+      await flushPromises()
+      expect(api.mysqlInsertRows).toHaveBeenCalledWith({
+        connection_id: 'm1',
+        database: 'shop',
+        table: 'users',
+        columns: ['id', 'name', 'age', 'note'],
+        rows: [['9', 'carol', '31', 'hi']],
+      })
+      expect(useToastStore().message).toBe('已插入 1 行')
+      // 同页刷新:重放该条语句(而非整段脚本),offset 与当前页一致。
+      await vi.waitFor(() => {
+        expect(app.MysqlExecute.mock.calls.length).toBeGreaterThan(execBefore)
+      })
+      expect(app.MysqlExecute).toHaveBeenLastCalledWith({
+        connection_id: 'm1',
+        sql: 'SELECT * FROM users WHERE id > 0 LIMIT 10',
+        database: 'shop',
+        limit: 500,
+        offset: 0,
+      })
+      expect(rowEditProp(wrapper).pendingNewRows).toEqual([])
+      expect(card(wrapper).find('[data-test="pending-row"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('插入失败:toast 错误原文,行内数据保留且不刷新查询', async () => {
+      const { wrapper, api } = await mountRowEdit(undefined, {
+        mysqlInsertRows: vi.fn(async () => {
+          throw new Error('Duplicate entry')
+        }),
+      })
+      await fillRow(wrapper, ['9', 'carol', '31', 'hi'])
+      const execBefore = app.MysqlExecute.mock.calls.length
+      await card(wrapper).find('[data-test="btn-rows-commit"]').trigger('click')
+      await flushPromises()
+      expect(useToastStore().message).toContain('Duplicate entry')
+      expect(rowEditProp(wrapper).pendingNewRows).toEqual([['9', 'carol', '31', 'hi']])
+      expect(app.MysqlExecute.mock.calls.length).toBe(execBefore)
+      wrapper.unmount()
+    })
+
+    it('− 标记勾选行待删;主键值为 NULL 的行跳过并 toast 跳过数', async () => {
+      const withNullPk = {
+        ...editableSelect(),
+        rows: [
+          ['1', 'alice', '30', null],
+          [null, 'nobody', '1', null],
+        ],
+      }
+      const { wrapper } = await mountRowEdit([withNullPk])
+      const checks = card(wrapper).findAll('[data-test="row-check"]')
+      await checks[0].setValue()
+      await checks[1].setValue()
+      await card(wrapper).find('[data-test="btn-row-delete-selected"]').trigger('click')
+      expect(rowEditProp(wrapper).pendingDeleteRows).toEqual([0])
+      expect(useToastStore().message).toContain('已跳过')
+      wrapper.unmount()
+    })
+
+    it('✓ 删除:确认弹窗展示行数与主键值,确认后 mysqlDeleteRows wheres 按主键取原值并刷新', async () => {
+      const { wrapper, api } = await mountRowEdit(undefined, {
+        mysqlDeleteRows: vi.fn(async () => ({ deleted_rows: 2 })),
+      })
+      const checks = card(wrapper).findAll('[data-test="row-check"]')
+      await checks[0].setValue()
+      await checks[1].setValue()
+      await card(wrapper).find('[data-test="btn-row-delete-selected"]').trigger('click')
+      await card(wrapper).find('[data-test="btn-rows-commit"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(bodyEl('confirm-dialog')).not.toBeNull()
+      })
+      const msg = bodyEl('confirm-dialog-message')?.textContent ?? ''
+      expect(msg).toContain('将删除 2 行')
+      expect(msg).toContain('id=1')
+      expect(msg).toContain('id=2')
+      ;(bodyEl('confirm-dialog-ok') as HTMLElement).click()
+      await flushPromises()
+      expect(api.mysqlDeleteRows).toHaveBeenCalledWith({
+        connection_id: 'm1',
+        database: 'shop',
+        table: 'users',
+        wheres: [[{ column: 'id', value: '1' }], [{ column: 'id', value: '2' }]],
+      })
+      expect(useToastStore().message).toBe('已删除 2 行')
+      expect(rowEditProp(wrapper).pendingDeleteRows).toEqual([])
+      expect(app.MysqlExecute).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sql: 'SELECT * FROM users WHERE id > 0 LIMIT 10', offset: 0 }),
+      )
+      wrapper.unmount()
+    })
+
+    it('删除确认弹窗取消:不调用 mysqlDeleteRows,删除标记保留', async () => {
+      const { wrapper, api } = await mountRowEdit()
+      await card(wrapper).findAll('[data-test="row-check"]')[0].setValue()
+      await card(wrapper).find('[data-test="btn-row-delete-selected"]').trigger('click')
+      await card(wrapper).find('[data-test="btn-rows-commit"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(bodyEl('confirm-dialog')).not.toBeNull()
+      })
+      ;(bodyEl('confirm-dialog-cancel') as HTMLElement).click()
+      await flushPromises()
+      expect(api.mysqlDeleteRows).not.toHaveBeenCalled()
+      expect(rowEditProp(wrapper).pendingDeleteRows).toEqual([0])
+      wrapper.unmount()
+    })
+
+    it('删除失败:toast 错误原文,删除标记保留且不刷新查询', async () => {
+      const { wrapper, api } = await mountRowEdit(undefined, {
+        mysqlDeleteRows: vi.fn(async () => {
+          throw new Error('外键约束阻止删除')
+        }),
+      })
+      await card(wrapper).findAll('[data-test="row-check"]')[0].setValue()
+      await card(wrapper).find('[data-test="btn-row-delete-selected"]').trigger('click')
+      await card(wrapper).find('[data-test="btn-rows-commit"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(bodyEl('confirm-dialog')).not.toBeNull()
+      })
+      ;(bodyEl('confirm-dialog-ok') as HTMLElement).click()
+      await flushPromises()
+      expect(useToastStore().message).toContain('外键约束阻止删除')
+      expect(rowEditProp(wrapper).pendingDeleteRows).toEqual([0])
+      const execCalls = app.MysqlExecute.mock.calls.length
+      await new Promise((r) => setTimeout(r, 0))
+      expect(app.MysqlExecute.mock.calls.length).toBe(execCalls)
+      wrapper.unmount()
+    })
+
+    it('✕ 撤销:清空该结果 pending 并 toast,不弹确认框也不落库', async () => {
+      const { wrapper, api } = await mountRowEdit()
+      await addRow(wrapper)
+      await card(wrapper).findAll('[data-test="row-check"]')[0].setValue()
+      await card(wrapper).find('[data-test="btn-row-delete-selected"]').trigger('click')
+      expect(rowEditProp(wrapper).pendingDeleteRows).toEqual([0])
+      await card(wrapper).find('[data-test="btn-rows-discard"]').trigger('click')
+      await flushPromises()
+      expect(rowEditProp(wrapper).pendingNewRows).toEqual([])
+      expect(rowEditProp(wrapper).pendingDeleteRows).toEqual([])
+      expect(useToastStore().message).toContain('撤销')
+      expect(api.mysqlInsertRows).not.toHaveBeenCalled()
+      expect(api.mysqlDeleteRows).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('有 pending 时重新执行:先弹防误丢确认;取消不执行,确认后丢弃并执行', async () => {
+      const { wrapper } = await mountRowEdit()
+      await addRow(wrapper)
+      const execBefore = app.MysqlExecute.mock.calls.length
+      await wrapper.find('[data-test="btn-mysql-run"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(bodyEl('confirm-dialog')).not.toBeNull()
+      })
+      expect(bodyEl('confirm-dialog-message')?.textContent).toContain('未提交更改')
+      ;(bodyEl('confirm-dialog-cancel') as HTMLElement).click()
+      await flushPromises()
+      expect(app.MysqlExecute.mock.calls.length).toBe(execBefore)
+      expect(rowEditProp(wrapper).pendingNewRows).toHaveLength(1)
+      // 确认:丢弃 pending 并照常执行。
+      await wrapper.find('[data-test="btn-mysql-run"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(bodyEl('confirm-dialog')).not.toBeNull()
+      })
+      ;(bodyEl('confirm-dialog-ok') as HTMLElement).click()
+      await flushPromises()
+      expect(app.MysqlExecute.mock.calls.length).toBeGreaterThan(execBefore)
+      expect(rowEditProp(wrapper).pendingNewRows).toEqual([])
+      wrapper.unmount()
+    })
+
+    it('有 pending 时翻页:同样弹防误丢确认拦截', async () => {
+      const paged = { ...editableSelect(), total_rows: 1000 }
+      const { wrapper } = await mountRowEdit([paged])
+      await addRow(wrapper)
+      await wrapper.find('[data-test="pager-next"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(bodyEl('confirm-dialog')).not.toBeNull()
+      })
+      ;(bodyEl('confirm-dialog-cancel') as HTMLElement).click()
+      await flushPromises()
+      // 取消:未重放翻页请求,停留在原页。
+      expect(app.MysqlExecute).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }))
+      wrapper.unmount()
+    })
+
+    it('生产安全模式:按钮组渲染禁用态,title 提示禁止修改,点击不拉列定义', async () => {
+      const { wrapper, api } = await mountRowEdit(undefined, {
+        getAppSettings: vi.fn(async () => ({ readonly_mode: true })),
+      })
+      expect(card(wrapper).props('rowEdit')).toBeTruthy()
+      const add = card(wrapper).find('[data-test="btn-row-add"]')
+      expect(add.attributes('disabled')).toBeDefined()
+      expect(add.attributes('title')).toBe('生产安全模式下禁止修改数据')
+      expect(card(wrapper).find('[data-test="btn-rows-commit"]').attributes('disabled')).toBeDefined()
+      await add.trigger('click')
+      await flushPromises()
+      expect(api.mysqlTableColumns).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('getAppSettings 失败或未注入:按非只读处理,按钮可用', async () => {
+      const api = rowEditApi({ getAppSettings: vi.fn(async () => { throw new Error('boom') }) })
+      setApi(api as unknown as Api)
+      app.MysqlExecute.mockImplementation(
+        withSystemGuard(async () => [editableSelect()]),
+      )
+      const wrapper = mount(MysqlSqlConsole, {
+        props: { tabId: 'm-tab1', connectionId: 'm1', database: 'shop' },
+      })
+      await typeSql(wrapper, 'SELECT * FROM users WHERE id > 0 LIMIT 10')
+      await wrapper.find('[data-test="btn-mysql-run"]').trigger('click')
+      await waitForTabs(wrapper, 1)
+      await flushPromises()
+      expect(card(wrapper).find('[data-test="btn-row-add"]').attributes('disabled')).toBeUndefined()
       wrapper.unmount()
     })
   })

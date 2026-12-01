@@ -4,7 +4,19 @@ import { createPinia, setActivePinia } from 'pinia'
 import { setApi } from '@/api/client'
 import type { Api } from '@/api/client'
 import type { Connection } from '@/api/types'
+import { useSkinStore } from '@/store/skin'
+import SkinBackdrop from '@/components/skin/SkinBackdrop.vue'
 import App from './App.vue'
+
+// SkinBackdrop 渲染器由并行任务实现:按契约 mock 替身(根带 data-test="skin-backdrop",
+// props {skin, static}),集成测试只断言接线,不依赖其实现进度。
+vi.mock('@/components/skin/SkinBackdrop.vue', () => ({
+  default: {
+    name: 'SkinBackdrop',
+    props: { skin: { type: String, required: true }, static: { type: Boolean, default: false } },
+    template: '<div data-test="skin-backdrop" :data-skin="skin"></div>',
+  },
+}))
 
 function fakeApi(overrides: Partial<Api> = {}): Api {
   return {
@@ -216,5 +228,59 @@ describe('App', () => {
     })
     // 保存成功后弹窗关闭。
     expect(wrapper.find('[data-test="new-connection-modal"]').exists()).toBe(false)
+  })
+
+  // --- 皮肤系统集成:启动加载 + 全局背景挂载 ------------------------------------
+
+  it('挂载前同步加载皮肤偏好:load 被调用一次,首渲染即生效皮肤', () => {
+    localStorage.setItem('skinPreference', JSON.stringify({ selection: 'calm', randomPool: [] }))
+    setActivePinia(createPinia())
+    setApi(fakeApi())
+    // 预创建 store(构造即按当前偏好解析),再 mount 让 bootstrap 走 load()。
+    const skinStore = useSkinStore()
+    const loadSpy = vi.spyOn(skinStore, 'load')
+    mount(App)
+    expect(loadSpy).toHaveBeenCalledTimes(1)
+    expect(skinStore.currentSkin).toBe('calm')
+  })
+
+  it('随机模式启动抽一次且落库', () => {
+    localStorage.setItem('skinPreference', JSON.stringify({ selection: 'random', randomPool: ['aurora', 'meteor'] }))
+    setActivePinia(createPinia())
+    setApi(fakeApi())
+    // 方法级 spy 而非 spyOn(Math.random):createSkinStore 默认参数在模块加载时
+    // 捕获了 Math.random 的函数引用,spyOn 的属性替换会被绕过。
+    const skinStore = useSkinStore()
+    const loadSpy = vi.spyOn(skinStore, 'load')
+    const rollSpy = vi.spyOn(skinStore, 'rollForSummon')
+    mount(App)
+    expect(loadSpy).toHaveBeenCalledTimes(1)
+    expect(rollSpy).toHaveBeenCalledTimes(1)
+    // 抽取结果落在勾选范围内;偏好保持随机模式且落库内容未被启动破坏。
+    expect(skinStore.isRandom).toBe(true)
+    expect(skinStore.preference.randomPool).toContain(skinStore.currentSkin)
+    expect(JSON.parse(localStorage.getItem('skinPreference') as string)).toEqual({
+      selection: 'random',
+      randomPool: ['aurora', 'meteor'],
+    })
+  })
+
+  it('非随机模式启动不抽卡', () => {
+    localStorage.setItem('skinPreference', JSON.stringify({ selection: 'aurora', randomPool: [] }))
+    setActivePinia(createPinia())
+    setApi(fakeApi())
+    const skinStore = useSkinStore()
+    const rollSpy = vi.spyOn(skinStore, 'rollForSummon')
+    mount(App)
+    expect(rollSpy).not.toHaveBeenCalled()
+    expect(skinStore.currentSkin).toBe('aurora')
+    expect(skinStore.isRandom).toBe(false)
+  })
+
+  it('全局唯一 SkinBackdrop 绑定当前生效皮肤', () => {
+    const { wrapper } = mountApp()
+    const skinStore = useSkinStore()
+    expect(wrapper.findAll('[data-test="skin-backdrop"]')).toHaveLength(1)
+    expect(wrapper.findComponent(SkinBackdrop).props('skin')).toBe(skinStore.currentSkin)
   })
 })

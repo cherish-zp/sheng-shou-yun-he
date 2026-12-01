@@ -217,21 +217,25 @@ type DeleteConsumerGroupRequest struct {
 	Group        string `json:"group"`
 }
 
-// ProduceRequest carries the parameters for publishing a record.
+// ProduceRequest carries the parameters for publishing a record。
+// Compression 为压缩格式下拉框取值:空/none=不压缩,可选 snappy/gzip/lz4/zstd。
 type ProduceRequest struct {
 	ConnectionID string `json:"connection_id"`
 	Topic        string `json:"topic"`
 	Partition    int32  `json:"partition"`
 	Key          string `json:"key"`
 	Value        string `json:"value"`
+	Compression  string `json:"compression,omitempty"`
 }
 
-// BatchProduceRequest carries the parameters for publishing a batch of records.
+// BatchProduceRequest carries the parameters for publishing a batch of records。
+// Compression 语义同 ProduceRequest(整批共用同一压缩格式)。
 type BatchProduceRequest struct {
 	ConnectionID string                      `json:"connection_id"`
 	Topic        string                      `json:"topic"`
 	Partition    int32                       `json:"partition"`
 	Messages     []model.BatchProduceMessage `json:"messages"`
+	Compression  string `json:"compression,omitempty"`
 }
 
 // CreateTopic creates a topic on a connection's cluster.
@@ -701,7 +705,7 @@ func (a *App) ListAudit(limit int) ([]*model.AuditEntry, error) {
 func (a *App) ProduceMessage(req ProduceRequest) error {
 	ctx, cancel := a.newContext()
 	defer cancel()
-	return a.svc.ProduceMessage(ctx, req.ConnectionID, req.Topic, req.Partition, []byte(req.Key), []byte(req.Value))
+	return a.svc.ProduceMessage(ctx, req.ConnectionID, req.Topic, req.Partition, []byte(req.Key), []byte(req.Value), req.Compression)
 }
 
 // ProduceMessages publishes a batch of records to a connection and returns one
@@ -709,5 +713,5 @@ func (a *App) ProduceMessage(req ProduceRequest) error {
 func (a *App) ProduceMessages(req BatchProduceRequest) ([]*model.ProduceResult, error) {
 	ctx, cancel := a.newContext()
 	defer cancel()
-	return a.svc.ProduceMessages(ctx, req.ConnectionID, req.Topic, req.Partition, req.Messages)
+	return a.svc.ProduceMessages(ctx, req.ConnectionID, req.Topic, req.Partition, req.Messages, req.Compression)
 }

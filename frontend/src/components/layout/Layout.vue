@@ -665,19 +665,24 @@ function onTabDragEnd(): void {
 
 <template>
   <div
-    class="layout flex h-screen flex-col bg-background text-foreground"
+    class="layout flex h-screen flex-col bg-background/85 text-foreground"
     :class="[
       { resizing, 'files-resizing': filesResizing },
       resizing || filesResizing ? 'cursor-col-resize select-none' : '',
     ]"
     data-test="layout"
   >
+    <!-- 皮肤继承模式:面层透明度 85 = SURFACE_ALPHA(skin/spec.ts)×100,动态皮肤
+         (App 内全局 SkinBackdrop,负 z 层)从根容器/顶栏/侧栏的 15% 透出;内容
+         容器保持透明,浮层(toast/菜单/弹窗)保持实色。禁止 backdrop-filter——
+         其祖先会困住内部 fixed 定位的弹层。注释置于根内保持单根模板,顶层注释
+         会让组件变 fragment 而破坏以根元素为前提的用例。 -->
     <!-- 标题栏双栏合一:topbar 整行可拖动窗口(--wails-draggable 是 Wails v2 的
          窗口拖拽 CSS 契约),交互按钮逐个降级为 no-drag 保证可点击。
          定高 40px 与 macOS 标题栏视觉融合;padding-left 78px 给左上角红绿灯
          留位(标准位三枚按钮约 60px 宽,余量让品牌标识与红绿灯不贴)。 -->
     <header
-      class="z-10 flex h-10 flex-none items-center gap-1 border-b border-border bg-background pr-3 pl-[78px]"
+      class="z-10 flex h-10 flex-none items-center gap-1 border-b border-border bg-background/85 pr-3 pl-[78px]"
       data-test="topbar"
       style="--wails-draggable: drag"
     >
@@ -771,7 +776,7 @@ function onTabDragEnd(): void {
 
     <div class="flex min-h-0 flex-1">
       <aside
-        class="sidebar flex-none overflow-auto bg-sidebar text-sidebar-foreground"
+        class="sidebar flex-none overflow-auto bg-sidebar/85 text-sidebar-foreground"
         :style="{ width: `${sidebarWidth}px` }"
         data-test="sidebar"
       >
@@ -864,7 +869,7 @@ function onTabDragEnd(): void {
 
       <aside
         v-if="filesOpen"
-        class="files-sidebar flex-none overflow-auto border-l border-border bg-sidebar text-sidebar-foreground"
+        class="files-sidebar flex-none overflow-auto border-l border-border bg-sidebar/85 text-sidebar-foreground"
         :style="{ width: `${filesWidth}px` }"
         data-test="files-sidebar"
       >

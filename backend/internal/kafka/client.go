@@ -61,6 +61,11 @@ type Client struct {
 	partsCache     map[string]cachedPartitions
 	listPartitions func(ctx context.Context, topic string) ([]int32, error)
 	now            func() time.Time
+
+	// per-codec 生产客户端缓存(压缩按次选择,见 compression.go);
+	// producersMu 保护 map,主 Close 时一并关闭。
+	producersMu          sync.Mutex
+	compressionProducers map[string]*kgo.Client
 }
 
 // browsePool 是单个连接的浏览 consumer 小池。每次消息浏览都新建 kgo
@@ -150,6 +155,9 @@ func clientOpts(cfg model.KafkaConfig) ([]kgo.Opt, error) {
 		// ProduceMessage sets an explicit partition; the default partitioner
 		// would hash by key and ignore it.
 		kgo.RecordPartitioner(kgo.ManualPartitioner()),
+		// 发送消息默认不压缩(用户定案):主客户端显式声明 none,压缩仅按次
+		// 经下拉框选择后走 producerFor 的独立客户端。
+		kgo.ProducerBatchCompression(producerCompressionPreference()...),
 	}
 	protocol := cfg.EffectiveSecurityProtocol()
 	if protocol == model.SecurityProtocolSASLPlain || protocol == model.SecurityProtocolSASLSSL {
@@ -217,6 +225,7 @@ func (c *Client) Connect(ctx context.Context) error {
 // 随进程结束由 OS 回收。
 func (c *Client) Close() error {
 	c.closeBrowsePools()
+	c.closeCompressionProducers()
 	c.kcl.Close()
 	return nil
 }
@@ -390,15 +399,20 @@ func (c *Client) partitionOffsets(ctx context.Context, topic string, partition i
 }
 
 // ProduceMessage publishes a single record. A partition < 0 lets the client
-// choose the partition.
-func (c *Client) ProduceMessage(ctx context.Context, topic string, partition int32, key, value []byte) error {
+// choose the partition. compression 为下拉框取值(空/none=不压缩),非 none 走
+// per-codec 生产客户端(见 compression.go producerFor)。
+func (c *Client) ProduceMessage(ctx context.Context, topic string, partition int32, key, value []byte, compression string) error {
+	producer, err := c.producerFor(compression)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	rec := &kgo.Record{Topic: topic, Key: key, Value: value}
 	if partition >= 0 {
 		rec.Partition = partition
 	}
-	if err := c.kcl.ProduceSync(ctx, rec).FirstErr(); err != nil {
+	if err := producer.ProduceSync(ctx, rec).FirstErr(); err != nil {
 		return fmt.Errorf("produce record: %w", err)
 	}
 	return nil
@@ -409,7 +423,11 @@ func (c *Client) ProduceMessage(ctx context.Context, topic string, partition int
 // Errors are reported per item in ProduceResult.Error; the call itself only
 // fails when results cannot be collected at all. A partition < 0 lets the
 // client choose the partition.
-func (c *Client) ProduceMessages(ctx context.Context, topic string, partition int32, messages []model.BatchProduceMessage) ([]*model.ProduceResult, error) {
+func (c *Client) ProduceMessages(ctx context.Context, topic string, partition int32, messages []model.BatchProduceMessage, compression string) ([]*model.ProduceResult, error) {
+	producer, err := c.producerFor(compression)
+	if err != nil {
+		return nil, err
+	}
 	// 批量提交:全部 record 构建后单次 ProduceSync,避免逐条提交带来的
 	// N 次往返与 N 次独立超时;整体超时与 ProduceMessage 一致取 10s。
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -436,7 +454,7 @@ func (c *Client) ProduceMessages(ctx context.Context, topic string, partition in
 	for i, rec := range recs {
 		byRec[rec] = i
 	}
-	for _, pr := range c.kcl.ProduceSync(ctx, recs...) {
+	for _, pr := range producer.ProduceSync(ctx, recs...) {
 		// kgo 保证每个传入 ProduceSync 的 record 恰好被 promise 一次,
 		// ok 检查只是把这一不变量显式化(map 零值索引会误写 results[0])。
 		i, ok := byRec[pr.Record]

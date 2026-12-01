@@ -1444,10 +1444,48 @@ describe('Hive 连接卡片', () => {
     }
     expect((wrapper.find('[data-test="input-hive-port"]').element as HTMLInputElement).value).toBe('10000')
     expect((wrapper.find('[data-test="hive-auth-mode"]').element as HTMLSelectElement).value).toBe('nosasl')
+    // 传输方式默认二进制(无认证连 http 模式服务端会报 EOF,需可切换)。
+    expect(wrapper.find('[data-test="hive-transport"]').exists()).toBe(true)
+    expect((wrapper.find('[data-test="hive-transport"]').element as HTMLSelectElement).value).toBe('binary')
     // nosasl:不渲染凭据与 kerberos 字段。
     expect(wrapper.find('[data-test="hive-username"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="hive-password"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="hive-kerberos-principal"]').exists()).toBe(false)
+  })
+
+  it('Hive 传输方式选 http 时提交携带 transport 字段,二进制省略', async () => {
+    // 回归:无认证连 http 模式服务端会报 EOF,transport 是新契约字段。
+    const api2 = fakeApi({ createConnection: vi.fn(async (c: never) => c) })
+    setApi(api2)
+    const wrapper = mountModal()
+    await wrapper.find('[data-test="type-card-hive"]').trigger('click')
+    await wrapper.find('[data-test="input-name"]').setValue('hive-http')
+    await wrapper.find('[data-test="input-hive-host"]').setValue('172.31.38.131')
+    await wrapper.find('[data-test="hive-transport"]').setValue('http')
+    await wrapper.find('[data-test="btn-save"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(api2.createConnection).toHaveBeenCalledWith(
+        expect.objectContaining({
+          config: expect.objectContaining({ transport: 'http' }),
+        }),
+      )
+    })
+
+    // 二进制为默认:不携带 transport 字段(与后端 omitempty 语义一致)。
+    const api3 = fakeApi({ createConnection: vi.fn(async (c: never) => c) })
+    setApi(api3)
+    const wrapper2 = mountModal()
+    await wrapper2.find('[data-test="type-card-hive"]').trigger('click')
+    await wrapper2.find('[data-test="input-name"]').setValue('hive-bin')
+    await wrapper2.find('[data-test="input-hive-host"]').setValue('h2')
+    await wrapper2.find('[data-test="btn-save"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(api3.createConnection).toHaveBeenCalledWith(
+        expect.objectContaining({
+          config: expect.not.objectContaining({ transport: expect.anything() }),
+        }),
+      )
+    })
   })
 
   it('切换 kerberos 显示三个 kerberos 字段且 principal/keytab 必填', async () => {

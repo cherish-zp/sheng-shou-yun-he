@@ -171,11 +171,15 @@ export function MysqlAlterTable(arg1:backend.MysqlAlterTableRequest):Promise<voi
 
 export function MysqlDeleteRow(arg1:service.MysqlDeleteRowRequest):Promise<void>;
 
+export function MysqlDeleteRows(arg1:service.MysqlDeleteRowsRequest):Promise<service.MysqlDeleteRowsResult>;
+
 export function MysqlDropTable(arg1:backend.MysqlDropTableRequest):Promise<void>;
 
 export function MysqlExecute(arg1:backend.DatabaseExecuteRequest):Promise<Array<model.MysqlStatementResult>>;
 
 export function MysqlExportTable(arg1:backend.MysqlExportTableRequest):Promise<service.MysqlExportTableResult>;
+
+export function MysqlInsertRows(arg1:service.MysqlInsertRowsRequest):Promise<service.MysqlInsertRowsResult>;
 
 export function MysqlPageRows(arg1:backend.PageRowsRequest):Promise<model.MysqlPageRowsResult>;
 
