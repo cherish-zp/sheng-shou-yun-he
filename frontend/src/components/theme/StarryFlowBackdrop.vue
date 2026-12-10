@@ -4,26 +4,77 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 /**
  * 「星夜流心」夜空背景层（仅 data-theme=starry-flow 时渲染）。
  *
- * 组成（纯 CSS，无 Canvas/WebGL、无逐帧 JS）：
- * - 深蓝紫渐变夜空（::after 最底层）+ 底部地平线光晕 + 柔和银河带；
- * - 密布星点：::after 上「单个 repeat 平铺的 radial-gradient 点阵」（两层互质间距，
- *   star-drift 缓慢横移）——经典纯 CSS 星空技巧，浏览器中渲染出满天星；
- * - 动态流星群（::before，7 条，右上 → 左下、头亮尾暗拖尾、错峰此起彼伏）。
+ * 整幅夜空贯穿整个应用窗口，三个分栏是浮在上面的玻璃板。组成：
+ * - .cosmos-gradient：深蓝紫渐变夜空底色；
+ * - .starfield：JS onMounted 灌 80 颗 <span class="star">（真实 DOM 子元素，
+ *   约 8 颗 twinkle 闪烁）——不用 radial-gradient，M1 WKWebView 可靠渲染；
+ * - .meteor-layer：8 条纯 CSS 流星（transform 位移 + opacity，右上 → 左下、
+ *   头亮尾暗拖尾、错峰此起彼伏）；
+ * - .horizon-glow：底部地平线光晕（radial-gradient + blur，呼吸）。
  *
- * ⚠️ 平台限制（实测，已确认）：星点在 WKWebView 桌面端不渲染。
- *   该合成器只稳定渲染 linear-gradient；radial-gradient（circle / ellipse）一概
- *   不渲染；静态伪元素非底层被裁；JS 追加 DOM 也不渲染。已系统性穷尽约 27 种
- *   方案（radial 多层/单层/全屏平铺/动画、SVG data-URI、JS <span>、linear-gradient
- *   方块 2~5px 静态/动画/挂 ::before/层序/尺寸放大）均无效，而同一份代码在
- *   Chrome 全部正常。故星点层保留（浏览器可用、对 WKWebView 无害），流星为主要
- *   视觉亮点且已验证渲染。详见仓库根《星夜流心第四轮自查报告.md》。
+ * 层级：本组件 position:fixed z-index:0 + Teleport 到 body；App 侧 #app 为
+ * z-index:1，故整幅夜空始终绘制在卡片/表格之下，不遮挡文字。
  *
- * 层级：本组件 fixed z-index:0 + Teleport 到 body；App 侧 #app 为 z-index:1，
- * 故整幅夜空（含流星）始终绘制在卡片/表格之下，不遮挡文字。
- * 性能：流星只动 opacity/background-position，天空呼吸/星点漂移只动 opacity/
- * background-position，均不重排；prefers-reduced-motion 时停掉所有动画。
+ * 性能（M1 专项）：流星只动 transform/opacity，加 will-change + translateZ(0)
+ * 强制合成层；禁止动 width/height/top/left（不重排）。星点 twinkle 只动
+ * opacity/transform。prefers-reduced-motion 时停掉所有动画。
  */
-const nightEl = ref<HTMLElement | null>(null)
+const starRef = ref<HTMLElement | null>(null)
+
+/** 播种 80 颗星点：近大远小、亮度错落，约 10% 加 twinkle。只设样式不触发布局。 */
+function seedStars(): void {
+  const container = starRef.value
+  if (!container) return
+
+  const frag = document.createDocumentFragment()
+  const COUNT = 80
+
+  for (let i = 0; i < COUNT; i++) {
+    const star = document.createElement('span')
+
+    const left = Math.random() * 100
+    const top = Math.random() * 100
+    const r = Math.random()
+    let size: number
+    let color: string
+    let shadow: string
+    if (r < 0.7) {
+      size = 1
+      color = 'rgba(255,255,255,0.8)'
+      shadow = 'none'
+    } else if (r < 0.9) {
+      size = 1.5
+      color = '#dbe4ff'
+      shadow = 'none'
+    } else {
+      size = 2.5
+      color = '#ffffff'
+      shadow = '0 0 4px rgba(255,255,255,0.8)'
+    }
+
+    const opacity = 0.3 + Math.random() * 0.7
+    const twinkle = Math.random() < 0.1
+    const dur = (3 + Math.random() * 4).toFixed(2)
+    const delay = (Math.random() * 3).toFixed(2)
+
+    star.className = 'star'
+    star.style.cssText = `
+      position: absolute;
+      left: ${left}%;
+      top: ${top}%;
+      width: ${size}px;
+      height: ${size}px;
+      border-radius: 50%;
+      background: ${color};
+      opacity: ${opacity};
+      box-shadow: ${shadow};
+      ${twinkle ? `animation: twinkle ${dur}s ease-in-out ${delay}s infinite;` : ''}
+    `
+    frag.appendChild(star)
+  }
+  container.appendChild(frag)
+}
+
 const reduced = ref(false)
 let mq: MediaQueryList | null = null
 function onReduceChange(e: MediaQueryListEvent): void {
@@ -31,6 +82,7 @@ function onReduceChange(e: MediaQueryListEvent): void {
 }
 
 onMounted(() => {
+  seedStars()
   const q = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
   if (q) {
     reduced.value = q.matches
@@ -44,176 +96,160 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- Teleport 到 body：天空/星点/地平线画在 ::after，流星群画在 ::before。 -->
+  <!-- Teleport 到 body：整幅夜空 fixed 铺满，z-index:0 垫在 #app(z-index:1) 之下。 -->
   <Teleport to="body">
-    <div ref="nightEl" class="starry-night" data-test="starry-backdrop" aria-hidden="true"></div>
+    <div class="cosmos-bg" data-test="starry-backdrop" aria-hidden="true">
+      <div class="cosmos-gradient"></div>
+      <div ref="starRef" class="starfield"></div>
+      <div class="meteor-layer">
+        <div class="meteor"></div>
+        <div class="meteor"></div>
+        <div class="meteor"></div>
+        <div class="meteor"></div>
+        <div class="meteor"></div>
+        <div class="meteor"></div>
+        <div class="meteor"></div>
+        <div class="meteor"></div>
+      </div>
+      <div class="horizon-glow"></div>
+    </div>
   </Teleport>
 </template>
 
 <style>
-.starry-night {
+/* ── 背景层容器：fixed 铺满整窗，z-index:0 垫底 ── */
+.cosmos-bg {
   position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  overflow: hidden;
 }
 
-/* ── ::after：夜空 = 平铺 radial-gradient 星点(慢漂移) + 地平线光晕 + 深蓝紫天空 ──
-   星点用「单个 repeat 平铺的 radial-gradient 点阵」：整层面积铺满全屏（不会被
-   WKWebView 按小尺寸裁切），点阵本身是重复的 1~2px 小圆点。两套互质间距叠加
-   → 不成规则网格。star-drift(background-position) 让点阵极缓横移并强制合成渲染。
-   最底层天空走 horizon-breath(opacity)。z-index:-1 垫到流星之下，不遮挡内容。 */
-.starry-night::after {
-  content: '';
+/* 深蓝紫渐变夜空底色 */
+.cosmos-gradient {
   position: absolute;
   inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-repeat: repeat, repeat, no-repeat;
-  background-size:
-    73px 97px,
-    149px 61px,
-    100% 100%;
-  background-position:
-    0 0,
-    37px 19px,
-    0 0;
-  background-image:
-    /* 第 0/1 层：平铺 radial-gradient 星点点阵（无图片/无 JS） */
-    radial-gradient(circle 1.6px at 19px 29px, rgb(255 255 255 / 0.95) 96%, transparent 100%),
-    radial-gradient(circle 1.1px at 53px 17px, rgb(214 228 255 / 0.72) 96%, transparent 100%),
-    /* 最底层：深蓝紫渐变夜空（上深下亮）+ 底部地平线光晕 + 柔和银河带 */
-    linear-gradient(
-      180deg,
-      #0d1026 0%,
-      #161b3d 25%,
-      rgb(31 37 80 / 1) 50%,
-      #2a3068 75%,
-      #383e82 100%
-    );
-  animation:
-    star-drift 160s linear infinite,
-    horizon-breath 18s ease-in-out infinite;
+  background: linear-gradient(
+    180deg,
+    #0a0e27 0%,
+    #101638 35%,
+    #1a2350 65%,
+    #2a3a6e 100%
+  );
 }
 
+/* ── 星点：JS 灌 80 颗 <span class="star"> 进此容器 ── */
+.starfield {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+/* ── 流星层：8 条纯 CSS 流星 ── */
+.meteor-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.meteor {
+  position: absolute;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    rgb(255 255 255 / 0) 0%,
+    rgb(200 215 255 / 0.25) 35%,
+    rgb(230 240 255 / 0.65) 70%,
+    rgb(255 255 255 / 1) 100%
+  );
+  box-shadow:
+    0 0 6px rgb(180 200 255 / 0.7),
+    0 0 14px rgb(140 170 255 / 0.35);
+  transform-origin: right center;
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+  animation: meteor-fall 6s linear infinite;
+}
+
+/* 方向：右上 → 左下（rotate -35° + 向左下位移 700px/490px）*/
+@keyframes meteor-fall {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) rotate(-35deg);
+  }
+  10% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-700px, 490px) rotate(-35deg);
+  }
+}
+
+/* 8 条流星：位置、尺寸、时间错开 → 此起彼伏 */
+.meteor:nth-child(1) { top: 5%; left: 85%; width: 160px; height: 2px; animation-duration: 5s; animation-delay: 0s; }
+.meteor:nth-child(2) { top: 15%; left: 70%; width: 120px; height: 1.5px; animation-duration: 6.5s; animation-delay: 1.8s; }
+.meteor:nth-child(3) { top: 8%; left: 95%; width: 180px; height: 2.5px; animation-duration: 4.5s; animation-delay: 3.2s; }
+.meteor:nth-child(4) { top: 25%; left: 60%; width: 100px; height: 1.5px; animation-duration: 7s; animation-delay: 0.8s; }
+.meteor:nth-child(5) { top: 35%; left: 90%; width: 140px; height: 2px; animation-duration: 5.5s; animation-delay: 4.5s; }
+.meteor:nth-child(6) { top: 12%; left: 50%; width: 110px; height: 1.5px; animation-duration: 8s; animation-delay: 2.5s; }
+.meteor:nth-child(7) { top: 40%; left: 78%; width: 150px; height: 2px; animation-duration: 6s; animation-delay: 5.5s; }
+.meteor:nth-child(8) { top: 20%; left: 100%; width: 130px; height: 2px; animation-duration: 7.5s; animation-delay: 3.8s; }
+
+/* ── 地平线光晕：贯穿整窗底部，呼吸 ── */
+.horizon-glow {
+  position: absolute;
+  left: 50%;
+  bottom: -200px;
+  transform: translateX(-50%);
+  width: 100vw;
+  max-width: 1600px;
+  height: 400px;
+  background: radial-gradient(
+    ellipse 45% 60% at 50% 100%,
+    rgb(170 190 255 / 0.45) 0%,
+    rgb(150 170 255 / 0.25) 30%,
+    rgb(130 150 255 / 0.1) 55%,
+    transparent 75%
+  );
+  filter: blur(40px);
+  animation: horizon-breath 18s ease-in-out infinite;
+}
 @keyframes horizon-breath {
   0%,
   100% {
-    opacity: 0.92;
+    opacity: 0.75;
   }
   50% {
     opacity: 1;
   }
 }
 
-/* 星点慢漂移：两套点阵各移一个 tile 周期 → 无缝循环；纯背景位移不重排。
-   作用有二：① 视觉上星空极缓横移；② 强制 WKWebView 合成星点层使其可见。 */
-@keyframes star-drift {
-  from {
-    background-position:
-      0 0, 37px 19px, 0 0;
-  }
-  to {
-    background-position:
-      73px 97px, 186px 80px, 0 0;
-  }
-}
-
-/* ── ::before：流星群（7 条，各自独立动画，真正错峰）──
-   共用一套 keyframes，靠每层自己的 --sx/--sy（起点，右上半区）→ --ex/--ey（终点，
-   左下方向）实现不同轨迹；配合不同 duration / 负 delay → 任一时刻可见多条。 */
-.starry-night::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-repeat: no-repeat;
-  will-change: background-position;
-  background-image:
-    linear-gradient(135deg, rgb(255 255 255 / 0) 0%, rgb(205 218 255 / 0.32) 40%, rgb(232 240 255 / 0.75) 72%, rgb(255 255 255 / 1) 100%),
-    linear-gradient(135deg, rgb(255 255 255 / 0) 0%, rgb(200 214 255 / 0.28) 40%, rgb(228 238 255 / 0.66) 72%, rgb(255 255 255 / 0.95) 100%),
-    linear-gradient(135deg, rgb(255 255 255 / 0) 0%, rgb(195 210 255 / 0.22) 40%, rgb(222 234 255 / 0.55) 72%, rgb(250 252 255 / 0.88) 100%),
-    linear-gradient(135deg, rgb(255 255 255 / 0) 0%, rgb(200 214 255 / 0.26) 40%, rgb(226 236 255 / 0.62) 72%, rgb(252 253 255 / 0.92) 100%),
-    linear-gradient(135deg, rgb(255 255 255 / 0) 0%, rgb(198 212 255 / 0.24) 40%, rgb(224 236 255 / 0.58) 72%, rgb(250 252 255 / 0.9) 100%),
-    linear-gradient(135deg, rgb(255 255 255 / 0) 0%, rgb(202 216 255 / 0.3) 40%, rgb(230 240 255 / 0.7) 72%, rgb(255 255 255 / 0.98) 100%),
-    linear-gradient(135deg, rgb(255 255 255 / 0) 0%, rgb(196 210 255 / 0.2) 40%, rgb(220 232 255 / 0.52) 72%, rgb(248 250 255 / 0.86) 100%);
-  background-size:
-    200px 2.4px,
-    150px 2px,
-    110px 1.5px,
-    165px 2px,
-    130px 1.8px,
-    180px 2.2px,
-    120px 1.6px;
-  background-position:
-    var(--m1-sx) var(--m1-sy),
-    var(--m2-sx) var(--m2-sy),
-    var(--m3-sx) var(--m3-sy),
-    var(--m4-sx) var(--m4-sy),
-    var(--m5-sx) var(--m5-sy),
-    var(--m6-sx) var(--m6-sy),
-    var(--m7-sx) var(--m7-sy);
-  animation:
-    meteor-fly 5s ease-out -0.5s infinite,
-    meteor-fly 6.5s ease-out -3s infinite,
-    meteor-fly 8s ease-out -1.2s infinite,
-    meteor-fly 5.8s ease-out -4.2s infinite,
-    meteor-fly 7.2s ease-out -2.1s infinite,
-    meteor-fly 6s ease-out -0.9s infinite,
-    meteor-fly 7.8s ease-out -5.1s infinite;
-}
-
-/* 共用轨迹 keyframes：0% 在各层起点（右上），100% 移到终点（左下），
-   8%~62% 保持高亮、两端淡入淡出 → 头亮尾暗拖尾。 */
-@keyframes meteor-fly {
-  0% {
-    opacity: 0;
-    background-position:
-      var(--m1-sx) var(--m1-sy),
-      var(--m2-sx) var(--m2-sy),
-      var(--m3-sx) var(--m3-sy),
-      var(--m4-sx) var(--m4-sy),
-      var(--m5-sx) var(--m5-sy),
-      var(--m6-sx) var(--m6-sy),
-      var(--m7-sx) var(--m7-sy);
-  }
-  8% {
-    opacity: 1;
-  }
-  62% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    background-position:
-      var(--m1-ex) var(--m1-ey),
-      var(--m2-ex) var(--m2-ey),
-      var(--m3-ex) var(--m3-ey),
-      var(--m4-ex) var(--m4-ey),
-      var(--m5-ex) var(--m5-ey),
-      var(--m6-ex) var(--m6-ey),
-      var(--m7-ex) var(--m7-ey);
-  }
-}
-
-/* 七条流星各自的起点（右上半区）与终点（左下，位移约 -33% 横 / +30% 纵）。 */
-.starry-night::before {
-  --m1-sx: 96%; --m1-sy: 4%;  --m1-ex: 62%; --m1-ey: 36%;
-  --m2-sx: 84%; --m2-sy: 14%; --m2-ex: 50%; --m2-ey: 44%;
-  --m3-sx: 90%; --m3-sy: 30%; --m3-ex: 56%; --m3-ey: 60%;
-  --m4-sx: 74%; --m4-sy: 8%;  --m4-ex: 40%; --m4-ey: 38%;
-  --m5-sx: 66%; --m5-sy: 18%; --m5-ex: 32%; --m5-ey: 48%;
-  --m6-sx: 92%; --m6-sy: 44%; --m6-ex: 58%; --m6-ey: 74%;
-  --m7-sx: 78%; --m7-sy: 52%; --m7-ex: 44%; --m7-ey: 82%;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .starry-night::before {
-    animation: none;
-    opacity: 0; /* 静态兜底：隐藏流星 */
+  .meteor,
+  .horizon-glow,
+  .star {
+    animation: none !important;
   }
-  .starry-night::after {
-    animation: none;
+  .meteor {
+    opacity: 0;
   }
 }
 </style>

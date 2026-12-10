@@ -150,3 +150,15 @@
 [data-theme="starry-flow"] header[style*="--wails-draggable"] button svg {
   opacity: 0.85;
 }
+
+/*
+ * 底部状态栏：与顶栏一致的深色玻璃底 + 上发光细边，让夜空从状态栏透出。
+ * 覆盖 StatusBar 的 bg-muted/30（那会把夜空冲淡成灰白）。状态栏是面板兄弟节点、
+ * 非 fixed 弹层祖先，加 backdrop-filter 安全。
+ */
+[data-theme="starry-flow"] footer.status-bar {
+  background: rgb(13 16 38 / 0.55);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-color: rgb(255 255 255 / 0.08);
+}
