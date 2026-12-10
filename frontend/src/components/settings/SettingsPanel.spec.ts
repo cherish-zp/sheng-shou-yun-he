@@ -550,10 +550,11 @@ describe('SettingsPanel', () => {
     expect(cards).toHaveLength(9)
     expect(cards.map((c) => c.attributes('data-skin'))).toEqual([...SKIN_ORDER])
     expect(cards.map((c) => c.text())).toEqual(SKIN_ORDER.map((id) => SKIN_LABELS[id]))
-    // 默认皮肤 = 极光:选中卡片带 accent 描边。
+    // 默认皮肤 = 极光:选中卡片带高可见 primary 环 + 发光(非低对比 accent 环)。
     const aurora = wrapper.find('[data-test="skin-card"][data-skin="aurora"]')
     expect(aurora.classes()).toContain('ring-2')
-    expect(aurora.classes()).toContain('ring-accent')
+    expect(aurora.classes()).toContain('ring-primary')
+    expect(aurora.classes()).toContain('shadow-glow')
     // 其余卡片不带描边。
     const calm = wrapper.find('[data-test="skin-card"][data-skin="calm"]')
     expect(calm.classes()).not.toContain('ring-2')

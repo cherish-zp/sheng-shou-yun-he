@@ -224,7 +224,7 @@ async function confirmReset(): Promise<void> {
   <Teleport to="body">
     <div v-if="show" class="fixed inset-0 z-[1200] flex items-center justify-center bg-black/50" @click.self="emit('close')">
       <div
-        class="dialog flex max-h-[calc(100vh-64px)] w-[560px] max-w-[calc(100vw-48px)] flex-col gap-3 overflow-auto rounded-lg border border-border bg-background p-4 text-foreground shadow-lg"
+        class="dialog flex max-h-[calc(100vh-64px)] w-[560px] max-w-[calc(100vw-48px)] flex-col gap-3 overflow-auto rounded-lg border border-glass-border bg-background/80 p-4 text-foreground shadow-glass backdrop-blur-xl backdrop-saturate-150"
         data-test="reset-offset-dialog"
       >
         <div class="flex items-center justify-between">

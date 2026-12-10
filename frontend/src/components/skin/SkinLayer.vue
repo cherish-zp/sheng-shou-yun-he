@@ -188,7 +188,9 @@ const startAnimations = (): void => {
       if (!el) return
       const kfs = meteorFlightKeyframes(m, w, h).map((k) => ({
         ...k,
-        transform: `${k.transform} rotate(${m.angleDegrees}deg)`,
+        // streak 轴向对齐位移方向:位移 dy=-sin(angle)(向下),移动角 = -angle,
+        // 故 rotate 取 -angleDegrees,使亮头朝下、尾迹拖在上方(向下坠落观感)。
+        transform: `${k.transform} rotate(${-m.angleDegrees}deg)`,
       }))
       run(el, kfs, { duration: m.cycle, delay: m.delay })
     })
@@ -287,8 +289,8 @@ const meteors = computed(() => {
       len: m.length * size.value.w,
       x,
       y,
-      angle: m.angleDegrees,
-      pose: `translate(${Math.round(x * 100) / 100}px, ${Math.round(y * 100) / 100}px) rotate(${m.angleDegrees}deg)`,
+      angle: -m.angleDegrees,
+      pose: `translate(${Math.round(x * 100) / 100}px, ${Math.round(y * 100) / 100}px) rotate(${-m.angleDegrees}deg)`,
     }
   })
 })

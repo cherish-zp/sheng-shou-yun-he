@@ -245,6 +245,19 @@ describe('SqlResultCard', () => {
     expect(heads[2].find('[data-test="col-type"]').exists()).toBe(false)
   })
 
+  it('玻璃化:sticky 表头用半透明玻璃底 bg-glass-head,不残留实色 bg-muted', () => {
+    const wrapper = mountCard()
+    const heads = wrapper.findAll('thead th')
+    expect(heads.length).toBeGreaterThan(0)
+    for (const th of heads) {
+      expect(th.classes()).toContain('sticky')
+      expect(th.classes()).toContain('bg-glass-head')
+      expect(th.classes()).not.toContain('bg-muted')
+    }
+    // 卡片包裹层带玻璃阴影。
+    expect(wrapper.find('[data-test="result-card"]').classes()).toContain('shadow-glass')
+  })
+
   it('单元格双击 emit cell-dblclick(row, col)', async () => {
     const wrapper = mountCard()
     const row1 = wrapper.findAll('[data-test="result-row"]')[1]

@@ -1,9 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { copyTextToClipboard } from '@/utils/clipboard'
+import { useToastStore } from '@/store/toast'
 import MessageDetailDrawer from './MessageDetailDrawer.vue'
 import type { Message } from '@/api/types'
+
+// 复制经 copyTextToClipboard 写剪贴板:mock 该模块以断言入参并控制成败。
+vi.mock('@/utils/clipboard', () => ({ copyTextToClipboard: vi.fn(async () => true) }))
+const copyMock = vi.mocked(copyTextToClipboard)
 
 const msg: Message = {
   partition: 3,
@@ -27,6 +34,12 @@ function find(wrapper: ReturnType<typeof mount>, test: string) {
 }
 
 describe('MessageDetailDrawer', () => {
+  beforeEach(() => {
+    copyMock.mockReset()
+    copyMock.mockResolvedValue(true)
+    setActivePinia(createPinia())
+  })
+
   it('renders nothing when hidden', () => {
     const wrapper = mount(MessageDetailDrawer, { props: { message: msg, show: false } })
     expect(find(wrapper, 'message-drawer').exists()).toBe(false)
@@ -156,5 +169,24 @@ describe('MessageDetailDrawer', () => {
     const jsonKey: Message = { ...msg, key: '{"id":7}' }
     const wrapper2 = mount(MessageDetailDrawer, { props: { message: jsonKey, show: true } })
     expect(find(wrapper2, 'key-mode').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('renders the value copy button', () => {
+    const wrapper = mount(MessageDetailDrawer, { props: { message: msg, show: true } })
+    expect(find(wrapper, 'value-copy').exists()).toBe(true)
+  })
+
+  it('copies the raw value and toasts on success', async () => {
+    const wrapper = mount(MessageDetailDrawer, { props: { message: msg, show: true } })
+    await find(wrapper, 'value-copy').trigger('click')
+    expect(copyMock).toHaveBeenCalledWith('{"user":1}')
+    expect(useToastStore().message).toBe('复制成功')
+  })
+
+  it('toasts failure when the clipboard write fails', async () => {
+    copyMock.mockResolvedValue(false)
+    const wrapper = mount(MessageDetailDrawer, { props: { message: plainMsg, show: true } })
+    await find(wrapper, 'value-copy').trigger('click')
+    expect(useToastStore().message).toBe('复制失败')
   })
 })

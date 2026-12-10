@@ -20,3 +20,6 @@ build/bin/
 # Local database & secrets
 *.db
 *.db-journal
+
+# ZCode 本地会话工作目录
+.zcode/

@@ -37,16 +37,17 @@ const FEATURES: Feature[] = [
 <template>
   <div class="flex h-full flex-col items-center justify-start gap-7 overflow-auto p-8 pt-10" data-test="home-view">
     <section class="max-w-[560px] text-center">
-      <div class="mx-auto mb-2.5 flex size-12 items-center justify-center rounded-xl border border-border bg-muted text-muted-foreground">
+      <div class="globe-float mx-auto mb-2.5 flex size-12 items-center justify-center rounded-xl border border-border bg-muted text-muted-foreground">
         <Globe class="size-6" />
       </div>
-      <h1 class="mb-2.5 text-2xl font-semibold tracking-tight text-foreground" data-test="home-title">多数据源数据库管理客户端</h1>
+      <h1 class="title-gradient mb-2.5 text-2xl font-semibold tracking-tight text-foreground" data-test="home-title">多数据源数据库管理客户端</h1>
       <p class="text-sm leading-relaxed text-muted-foreground">一个客户端管理八类数据源：浏览、查询、编辑、导出一站式完成。</p>
       <div class="mt-3.5 flex flex-wrap justify-center gap-2" data-test="home-sources">
         <span
           v-for="src in SOURCES"
           :key="src.name"
-          class="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground"
+          class="glass-badge inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground"
+          :data-brand="src.name"
           data-test="home-source-badge"
         >
           <span class="text-[13px]">{{ src.icon }}</span>{{ src.name }}
@@ -58,7 +59,7 @@ const FEATURES: Feature[] = [
       <div
         v-for="f in FEATURES"
         :key="f.title"
-        class="flex items-start gap-3 rounded-lg border border-border bg-card p-3.5 transition-colors hover:bg-accent/40"
+        class="glass-card flex items-start gap-3 rounded-lg border border-border bg-card p-3.5 transition-colors hover:bg-accent/40"
         data-test="feature-card"
       >
         <component :is="f.icon" class="size-5 flex-none text-muted-foreground" />
@@ -70,3 +71,74 @@ const FEATURES: Feature[] = [
     </section>
   </div>
 </template>
+
+<style scoped>
+/* 「星夜流心」暗色主题适配:仅在该主题作用域下生效,其余主题保持原实心块外观。
+   - glass-card:去「死黑」改真玻璃(半透明渐变 + backdrop blur),hover 上浮 + 蓝色辉光;
+   - title-gradient:标题渐变文字(background-clip: text);
+   - glass-badge:数据源玻璃胶囊。
+   只消费主题令牌(--ease / --dur-base 等),玻璃配方 rgba 为设计规格给定。 */
+[data-theme="starry-flow"] .glass-card {
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.1) 0%, rgb(255 255 255 / 0.04) 100%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+  border-color: rgb(255 255 255 / 0.14);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.15),
+    0 4px 16px rgb(0 0 0 / 0.3);
+  transition: all var(--dur-base) var(--ease);
+}
+
+[data-theme="starry-flow"] .glass-card:hover {
+  transform: translateY(-3px);
+  border-color: rgb(124 156 255 / 0.5);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.2),
+    0 12px 32px rgb(0 0 0 / 0.45),
+    0 0 24px rgb(124 156 255 / 0.25);
+}
+
+[data-theme="starry-flow"] .title-gradient {
+  background: linear-gradient(90deg, #ffffff, #a8bcff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+[data-theme="starry-flow"] .glass-badge {
+  background: rgb(255 255 255 / 0.08);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-color: rgb(255 255 255 / 0.12);
+}
+
+/* 地球图标:缓慢浮动呼吸(锦上添花,仅星夜流心主题)。只动 transform,不重排。 */
+[data-theme="starry-flow"] .globe-float {
+  animation: globe-float 6s ease-in-out infinite;
+}
+@keyframes globe-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+/* 数据源标签 hover 品牌色微光(Kafka 橙 / MySQL 蓝 / TiDB 绿 / PostgreSQL 蓝 /
+   Hive 黄 / ClickHouse 绿 / Elasticsearch 青 / Redis 红)。仅描边 + 外发光,
+   不动 width/height,合成器友好。 */
+[data-theme="starry-flow"] .glass-badge[data-brand]:hover {
+  border-color: color-mix(in srgb, var(--brand-color) 55%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--brand-color) 35%, transparent);
+}
+[data-theme="starry-flow"] .glass-badge[data-brand='Kafka'] { --brand-color: #ff6b35; }
+[data-theme="starry-flow"] .glass-badge[data-brand='MySQL'] { --brand-color: #00758f; }
+[data-theme="starry-flow"] .glass-badge[data-brand='TiDB'] { --brand-color: #64c864; }
+[data-theme="starry-flow"] .glass-badge[data-brand='PostgreSQL'] { --brand-color: #699eca; }
+[data-theme="starry-flow"] .glass-badge[data-brand='Hive'] { --brand-color: #f5c542; }
+[data-theme="starry-flow"] .glass-badge[data-brand='ClickHouse'] { --brand-color: #7ee787; }
+[data-theme="starry-flow"] .glass-badge[data-brand='Elasticsearch'] { --brand-color: #00bfb3; }
+[data-theme="starry-flow"] .glass-badge[data-brand='Redis'] { --brand-color: #ff4438; }
+</style>

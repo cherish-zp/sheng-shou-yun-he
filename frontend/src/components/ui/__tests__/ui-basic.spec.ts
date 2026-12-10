@@ -16,9 +16,10 @@ describe('Button', () => {
   it('应用 variant 与 size 变体类', () => {
     const wrapper = mount(Button, { props: { variant: 'destructive', size: 'lg' } })
     const cls = wrapper.attributes('class') ?? ''
-    expect(cls).toContain('bg-destructive')
-    expect(cls).toContain('h-10')
-    // destructive 覆盖 default 的主色。
+    // destructive 现为「浅红底 + 红字」danger 语义。
+    expect(cls).toContain('text-destructive')
+    expect(cls).toContain('h-(--ui-h-lg)')
+    // danger 覆盖 default 的主色。
     expect(cls).not.toContain('bg-primary')
   })
 
@@ -32,9 +33,9 @@ describe('Button', () => {
     const secondary = mount(Button, { props: { variant: 'secondary' } })
     expect(secondary.attributes('class')).toContain('bg-secondary')
     const sm = mount(Button, { props: { size: 'sm' } })
-    expect(sm.attributes('class')).toContain('h-8')
+    expect(sm.attributes('class')).toContain('h-(--ui-h-sm)')
     const icon = mount(Button, { props: { size: 'icon' } })
-    expect(icon.attributes('class')).toContain('size-9')
+    expect(icon.attributes('class')).toContain('size-(--ui-h)')
   })
 
   it('点击触发透传的 onClick 监听', async () => {

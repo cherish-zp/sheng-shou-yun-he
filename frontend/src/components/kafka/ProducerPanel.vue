@@ -219,47 +219,56 @@ function close(): void {
 </script>
 
 <template>
+  <!-- <Transition> 落在根 v-if 上:遮罩即时出现,面板用后代选择器做淡入 +
+       scale(.96→1) + 上浮,240ms;避免嵌套 Transition 触发 appear(初始挂载不走 enter)。 -->
+  <Transition name="dialog">
   <div v-if="show" class="fixed inset-0 z-[900] flex items-center justify-center bg-black/50" data-test="producer-panel" @click.self="close">
-    <div class="flex max-h-[88vh] w-[480px] max-w-[92vw] flex-col overflow-auto rounded-lg border border-border bg-background text-foreground shadow-lg">
+    <div class="dialog-panel flex max-h-[88vh] w-[720px] max-w-[92vw] flex-col overflow-auto rounded-lg border border-glass-border bg-background/80 text-foreground shadow-glass backdrop-blur-xl backdrop-saturate-150" data-test="producer-dialog">
       <div class="flex items-center justify-between border-b border-border px-4 py-3">
         <span class="text-[15px] font-semibold">生产消息</span>
         <Button variant="ghost" size="sm" class="h-7 w-7 p-0 text-muted-foreground" type="button" data-test="modal-close" @click="close">✕</Button>
       </div>
       <div class="p-4">
-        <div class="mb-3">
-          <Label :class="LABEL_CLS">Topic</Label>
-          <Input :value="form.topic" data-test="input-topic" class="text-[13px]" @input="onTopicInput" />
-        </div>
-        <div class="mb-3">
-          <Label :class="LABEL_CLS">Partition</Label>
-          <select v-model="form.partition" data-test="input-partition" :class="SELECT_CLS">
-            <option v-for="opt in partitionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-          <Label :class="LABEL_CLS">压缩</Label>
-          <select v-model="form.compression" data-test="input-compression" :class="SELECT_CLS" title="发送消息的压缩格式,默认不压缩">
-            <option v-for="opt in compressionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-        </div>
-        <div class="mb-3">
-          <Label :class="LABEL_CLS">Key（可选）</Label>
-          <Input :value="form.key" data-test="input-key" class="text-[13px]" placeholder="分区键" @input="onKeyInput" />
-        </div>
-        <div class="mb-3">
-          <div class="flex items-center gap-3.5">
-            <Label class="text-xs font-normal text-muted-foreground" for="batch-count">批量行数</Label>
-            <Input
-              id="batch-count"
-              :value="form.count"
-              data-test="input-count"
-              class="h-8 w-[84px] text-[13px]"
-              type="number"
-              min="1"
-              max="1000"
-              @input="onCountInput"
-            />
-            <span v-if="form.count > COUNT_MAX" class="whitespace-nowrap text-xs text-warning" data-test="count-cap-hint">将按上限 {{ COUNT_MAX }} 发送</span>
-            <label class="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"><input v-model="form.randomKey" data-test="input-random-key" type="checkbox" class="accent-primary" /> 随机 key</label>
-            <label class="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"><input v-model="form.loop" data-test="input-loop" type="checkbox" class="accent-primary" /> 循环发送</label>
+        <!-- 标量字段收进一个两列网格:Topic+Key 一行,Partition+压缩+批量行数一行,
+             Value 独占整行——面板加宽到 720px 后一行放得下且每字段仍可用。 -->
+        <div class="mb-3 grid grid-cols-2 gap-x-3 gap-y-3" data-test="produce-fields">
+          <div>
+            <Label :class="LABEL_CLS">Topic</Label>
+            <Input :value="form.topic" data-test="input-topic" class="text-[13px]" @input="onTopicInput" />
+          </div>
+          <div>
+            <Label :class="LABEL_CLS">Key（可选）</Label>
+            <Input :value="form.key" data-test="input-key" class="text-[13px]" placeholder="分区键" @input="onKeyInput" />
+          </div>
+          <div>
+            <Label :class="LABEL_CLS">Partition</Label>
+            <select v-model="form.partition" data-test="input-partition" :class="SELECT_CLS">
+              <option v-for="opt in partitionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </select>
+          </div>
+          <div>
+            <Label :class="LABEL_CLS">压缩</Label>
+            <select v-model="form.compression" data-test="input-compression" :class="SELECT_CLS" title="发送消息的压缩格式,默认不压缩">
+              <option v-for="opt in compressionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </select>
+          </div>
+          <div class="col-span-2">
+            <Label :class="LABEL_CLS">批量行数</Label>
+            <div class="flex items-center gap-3.5">
+              <Input
+                id="batch-count"
+                :value="form.count"
+                data-test="input-count"
+                class="h-8 w-[84px] text-[13px]"
+                type="number"
+                min="1"
+                max="1000"
+                @input="onCountInput"
+              />
+              <span v-if="form.count > COUNT_MAX" class="whitespace-nowrap text-xs text-warning" data-test="count-cap-hint">将按上限 {{ COUNT_MAX }} 发送</span>
+              <label class="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"><input v-model="form.randomKey" data-test="input-random-key" type="checkbox" class="accent-primary" /> 随机 key</label>
+              <label class="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"><input v-model="form.loop" data-test="input-loop" type="checkbox" class="accent-primary" /> 循环发送</label>
+            </div>
           </div>
         </div>
         <div class="mb-3">
@@ -325,4 +334,29 @@ function close(): void {
       </div>
     </div>
   </div>
+  </Transition>
 </template>
+
+<style scoped>
+/* 弹窗面板进出场:遮罩淡入 + 面板 scale(.96→1) + 上浮,240ms --ui-ease。
+   enter/leave 类加在根(遮罩)节点,面板(.dialog-panel)与遮罩各自消费令牌时长/缓动。 */
+.dialog-enter-active,
+.dialog-leave-active {
+  transition: opacity var(--ui-dur-slow) var(--ui-ease);
+}
+.dialog-enter-active .dialog-panel,
+.dialog-leave-active .dialog-panel {
+  transition:
+    opacity var(--ui-dur-slow) var(--ui-ease),
+    transform var(--ui-dur-slow) var(--ui-ease);
+}
+.dialog-enter-from,
+.dialog-leave-to {
+  opacity: 0;
+}
+.dialog-enter-from .dialog-panel,
+.dialog-leave-to .dialog-panel {
+  opacity: 0;
+  transform: translateY(8px) scale(0.96);
+}
+</style>

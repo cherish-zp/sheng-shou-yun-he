@@ -167,7 +167,12 @@ function mountLayout(connections: Connection[] = [], overrides: Partial<Api> = {
   setActivePinia(createPinia())
   const api = fakeApi(overrides)
   setApi(api)
-  const wrapper = mount(Layout, { props: { connections } })
+  // VTU 默认把 <Transition> 打桩(不产生 enter/leave 类);Toast 过渡用例需要
+  // 真实 Transition 才能断言 enter-active,故关闭该桩。其余用例不受影响。
+  const wrapper = mount(Layout, {
+    props: { connections },
+    global: { stubs: { transition: false } },
+  })
   return { wrapper, api }
 }
 
@@ -371,6 +376,25 @@ describe('Layout', () => {
     }
   })
 
+  // --- 「星夜流心」暗色主题:顶栏文字可读性 -------------------------------------
+  // jsdom 不套用外部样式表,顶栏玻璃面层与按钮文字色由 theme-starry-flow.css 的
+  // [data-theme="starry-flow"] 块绘制;这里断言该块依赖的稳定钩子:顶栏以
+  // header[style*="--wails-draggable"] 可选中、6 个交互按钮是其可定位的后代。
+
+  it('顶栏按钮是可拖动顶栏的后代,星夜流心主题据此把它们文字调成 --text-secondary', () => {
+    const { wrapper } = mountLayout([conn('a')])
+    const topbar = wrapper.find('[data-test="topbar"]')
+    // 顶栏仍是 Wails 拖拽头(theme-starry-flow.css 用 header[style*=--wails-draggable]
+    // 命中它加玻璃面层 + 深色底),玻璃高光细边钩子仍在。
+    expect(topbar.attributes('style')).toContain('--wails-draggable: drag')
+    expect(topbar.classes()).toContain('border-glass-border')
+    // 6 个交互按钮都挂在顶栏内,主题块才能用后代选择器统一改文字/图标色。
+    const buttonIds = ['btn-refresh-active', 'btn-update', 'btn-new-query', 'btn-settings', 'btn-docs-open', 'btn-sql-files']
+    for (const id of buttonIds) {
+      expect(topbar.find(`[data-test="${id}"]`).exists()).toBe(true)
+    }
+  })
+
   it('opens the producer panel from the message browser toolbar', async () => {
     const { wrapper } = mountLayout([conn('a')])
     emitTree(wrapper, 'open-topic', 'a', 'orders', [0, 1])
@@ -383,7 +407,11 @@ describe('Layout', () => {
       expect(wrapper.find('[data-test="producer-panel"]').exists()).toBe(true)
     })
     await wrapper.find('[data-test="modal-close"]').trigger('click')
-    expect(wrapper.find('[data-test="producer-panel"]').exists()).toBe(false)
+    // ProducerPanel 面板现在带 <Transition> 进出场:关闭时 leave 过渡结束后才摘除
+    // 元素,故轮询等待其消失(遮罩/面板在 jsdom 下无真实 CSS,过渡很快收敛)。
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-test="producer-panel"]').exists()).toBe(false)
+    })
   })
 
   // 旧「消息浏览工具栏打开 SQL 控制台」入口已删除:与顶栏新建查询完全重复,
@@ -1276,6 +1304,33 @@ describe('Layout', () => {
     expect(wrapper.find('[data-test="toast"]').text()).toBe('已保存到 SQL文件:a.sql')
   })
 
+  // Toast 进出场:出现时带过渡类(enter-active)且文案正常;240ms 过渡后进入稳定态
+  // (元素仍在、文案不变、过渡类被清除)。leave 同理用 240ms --ui-dur-slow 令牌。
+  it('renders the toast with an enter transition while it appears', async () => {
+    const { wrapper } = mountLayout([conn('a')])
+    const toast = useToastStore()
+    toast.show('过渡提示')
+    await nextTick()
+    const el = wrapper.find('[data-test="toast"]')
+    expect(el.exists()).toBe(true)
+    expect(el.text()).toBe('过渡提示')
+    expect(el.classes()).toContain('toast-enter-active')
+  })
+
+  it('reaches a stable visible state after the toast transition settles', async () => {
+    const { wrapper } = mountLayout([conn('a')])
+    const toast = useToastStore()
+    toast.show('稳定态提示')
+    await nextTick()
+    // 等过 240ms 过渡窗口(store 自动消失在 2500ms,不会提前摘除元素)。
+    await new Promise((r) => setTimeout(r, 320))
+    const el = wrapper.find('[data-test="toast"]')
+    expect(el.exists()).toBe(true)
+    expect(el.text()).toBe('稳定态提示')
+    expect(el.classes()).not.toContain('toast-enter-active')
+    expect(el.classes()).not.toContain('toast-enter-from')
+  })
+
   // --- 点击文件条目按归属自动打开 SQL 控制台 ----------------------------------
 
   // 打开过 CodeMirror 控制台的用例必须在结尾卸载并排空回调,否则旧编辑器的
@@ -1426,19 +1481,40 @@ describe('Layout', () => {
 
   // --- 皮肤系统集成:面层半透明(继承模式) ---------------------------------------
 
-  it('面层半透明:根/顶栏/侧栏/右栏类含 /85,浮层保持实色', async () => {
+  it('面层半透明:根/顶栏/侧栏/右栏类含 /45,浮层保持实色', async () => {
     const { wrapper } = mountLayout([conn('a')])
-    // 85 = SURFACE_ALPHA(skin/spec.ts 契约)×100:面层透明度让动态皮肤透出。
-    expect(wrapper.find('[data-test="layout"]').classes()).toContain('bg-background/85')
-    expect(wrapper.find('[data-test="topbar"]').classes()).toContain('bg-background/85')
-    expect(wrapper.find('[data-test="sidebar"]').classes()).toContain('bg-sidebar/85')
+    // 60 = 面层 alpha:比 0.85 更透,让动态皮肤(尤其深色夜空)
+    // 透出不冲淡;浮层仍实色保可读。
+    expect(wrapper.find('[data-test="layout"]').classes()).toContain('bg-background/45')
+    expect(wrapper.find('[data-test="topbar"]').classes()).toContain('bg-background/45')
+    expect(wrapper.find('[data-test="sidebar"]').classes()).toContain('bg-sidebar/50')
     await wrapper.find('[data-test="btn-sql-files"]').trigger('click')
-    expect(wrapper.find('[data-test="files-sidebar"]').classes()).toContain('bg-sidebar/85')
+    expect(wrapper.find('[data-test="files-sidebar"]').classes()).toContain('bg-sidebar/50')
     // 浮层(toast)对应捕影 --background-solid 钩子:保持实色 bg-popover,可读性优先。
     const toast = useToastStore()
     toast.show('x')
     await nextTick()
     expect(wrapper.find('[data-test="toast"]').classes()).toContain('bg-popover')
-    expect(wrapper.find('[data-test="toast"]').classes()).not.toContain('bg-popover/85')
+    expect(wrapper.find('[data-test="toast"]').classes()).not.toContain('bg-popover/45')
+  })
+
+  it('玻璃化契约:顶栏/侧栏/右栏用玻璃高光边且不加 backdrop-filter', async () => {
+    const { wrapper } = mountLayout([conn('a')])
+    // 玻璃感靠半透明面层 + 高光细边(border-glass-border)表达;顶栏/侧栏/根容器
+    // 一律不得出现 backdrop-filter 相关类——其祖先会困住 Teleport 前的 fixed 弹层。
+    const ids = ['topbar', 'sidebar', 'layout']
+    for (const id of ids) {
+      const el = wrapper.find(`[data-test="${id}"]`)
+      // 根/顶栏/侧栏一律不得出现 backdrop-filter 相关类。
+      expect(el.classes().some((c) => c.includes('backdrop'))).toBe(false)
+    }
+    // 顶栏与侧栏用玻璃高光边(border-glass-border)。
+    expect(wrapper.find('[data-test="topbar"]').classes()).toContain('border-glass-border')
+    expect(wrapper.find('[data-test="sidebar"]').classes()).toContain('border-glass-border')
+    // 右栏展开后同样遵守契约。
+    await wrapper.find('[data-test="btn-sql-files"]').trigger('click')
+    const files = wrapper.find('[data-test="files-sidebar"]')
+    expect(files.classes()).toContain('border-glass-border')
+    expect(files.classes().some((c) => c.includes('backdrop'))).toBe(false)
   })
 })

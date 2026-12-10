@@ -3,11 +3,15 @@ import { computed, ref, watch } from 'vue'
 import type { Message } from '@/api/types'
 import { formatTime, displayValue, prettyJSON } from '@/utils/format'
 import { renderJsonView } from '@/utils/jsonview'
+import { copyTextToClipboard } from '@/utils/clipboard'
+import { useToastStore } from '@/store/toast'
+import { Copy } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
 const props = defineProps<{ message: Message | null; show: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
+const toast = useToastStore()
 
 // Per-open display state: reset whenever the drawer opens or the message
 // changes, so each detail view starts formatted (when parseable) and collapsed.
@@ -53,6 +57,12 @@ function toggleKeyMode(): void {
 function toggleValueMode(): void {
   valueMode.value = valueMode.value === 'formatted' ? 'raw' : 'formatted'
 }
+// 复制语义取原始 value(未格式化的原文):格式化视图只是展示层的 pretty JSON,
+// 用户期望进剪贴板的是消息真正携带的字节串。
+async function copyValue(): Promise<void> {
+  const ok = await copyTextToClipboard(props.message?.value ?? '')
+  toast.show(ok ? '复制成功' : '复制失败')
+}
 </script>
 
 <template>
@@ -83,6 +93,10 @@ function toggleValueMode(): void {
         <div class="flex items-center justify-between gap-2">
           <span class="text-xs uppercase tracking-wider text-muted-foreground">Value</span>
           <span class="inline-flex gap-1.5">
+            <Button variant="outline" size="sm" class="h-6 gap-1 px-2 text-[11px]" data-test="value-copy" type="button" @click="copyValue">
+              <Copy class="h-3 w-3" />
+              复制
+            </Button>
             <Button v-if="valueView.ok" variant="outline" size="sm" class="h-6 px-2 text-[11px]" data-test="value-mode" type="button" :aria-pressed="valueMode === 'formatted'" @click="toggleValueMode">
               {{ valueMode === 'formatted' ? '原始' : '格式化' }}
             </Button>

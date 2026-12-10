@@ -112,6 +112,23 @@ const conn = (id: string, type: Connection['type'] = 'kafka'): Connection => ({
   config: { bootstrap_servers: ['h:1'] }, sort_order: 0, created_at: 1, updated_at: 1,
 })
 
+// starry-flow 主题断言:jsdom 不注入 SFC scoped 样式(document.styleSheets 为空)、
+// 也不解析 CSS 自定义属性,故直接读组件源码的 <style> 块,断言存在主题作用域规则
+// 且只消费主题令牌(不写死色值)。
+import connectionTreeSfc from './ConnectionTree.vue?raw'
+
+function connectionTreeStyleBlock(): string {
+  const match = connectionTreeSfc.match(/<style[^>]*>([\s\S]*?)<\/style>/)
+  return match?.[1] ?? ''
+}
+
+function starryFlowRule(selector: string): string | undefined {
+  return connectionTreeStyleBlock()
+    .split('\n')
+    .find((line) => line.includes('[data-theme="starry-flow"]') && line.includes(selector))
+    ?.trim()
+}
+
 async function expand(wrapper: VueWrapper, index = 0): Promise<void> {
   await wrapper.findAll('[data-test="conn-caret"]')[index].trigger('click')
   await vi.waitFor(() => {
@@ -192,6 +209,85 @@ describe('ConnectionTree', () => {
       expect(wrapper.find('[data-test="topic-node"]').exists()).toBe(true)
     })
     expect(wrapper.find('[data-test="conn-caret"]').classes()).toContain('open')
+  })
+
+  // --- 选中指示条 + 分组折叠高度过渡 ---
+
+  it('renders a left selection indicator on the connection row that widens when expanded', async () => {
+    ;(api.listTopics as ReturnType<typeof vi.fn>).mockResolvedValue([{ name: 'user-log', partitions: [] }])
+    ;(api.listConsumerGroups as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    const wrapper = mount(ConnectionTree, { props: { connections: [conn('a')] } })
+    const bar = () => wrapper.find('[data-test="conn-row"] [data-test="conn-active-bar"]')
+    // 未选中:指示条存在但处于 0 宽(无 on 类)。
+    expect(bar().exists()).toBe(true)
+    expect(bar().classes()).not.toContain('on')
+    await wrapper.find('[data-test="conn-caret"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-test="topic-node"]').exists()).toBe(true)
+    })
+    // 选中(展开/激活)后指示条进入 3px 宽(on 类 → --ui-primary)。
+    expect(bar().classes()).toContain('on')
+  })
+
+  it('marks the currently browsed topic with a left selection indicator', async () => {
+    ;(api.listTopics as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { name: 'user-log', partitions: [] },
+      { name: 'order-db', partitions: [] },
+    ])
+    ;(api.listConsumerGroups as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    const wrapper = mount(ConnectionTree, { props: { connections: [conn('a')] } })
+    await expand(wrapper)
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="topic-node"]').length).toBe(2)
+    })
+    const barOf = (i: number) => wrapper.findAll('[data-test="topic-node"]')[i].find('[data-test="topic-active-bar"]')
+    expect(barOf(0).exists()).toBe(true)
+    expect(barOf(0).classes()).not.toContain('on')
+    // 双击打开该 Topic → 标记为当前浏览,指示条点亮。
+    await wrapper.findAll('[data-test="topic-node"]')[0].trigger('dblclick')
+    expect(wrapper.emitted('open-topic')?.[0]).toEqual(['a', 'user-log', []])
+    expect(barOf(0).classes()).toContain('on')
+    expect(barOf(1).classes()).not.toContain('on')
+  })
+
+  // --- starry-flow 暗色主题:选中指示条改金色、数字徽标改星空冷色 ---
+  // 主题令牌在 src/styles/theme-starry-flow.css,组件只消费变量不写死色值。
+
+  it('uses the gold accent for the active indicator under the starry-flow theme', () => {
+    // 连接行与 Topic 行共用 .tree-indicator.on,主题作用域下统一改 --accent-gold。
+    const rule = starryFlowRule('.tree-indicator.on')
+    expect(rule).toBeDefined()
+    expect(rule).toContain('background: var(--accent-gold)')
+    // 宽度过渡(0→3px)仍由基础规则承载,主题覆盖只改颜色、不动宽度/时长。
+    const base = connectionTreeStyleBlock()
+    expect(base).toContain('.tree-indicator {')
+    expect(base).toContain('width: 0;')
+    expect(base).toMatch(/\.tree-indicator\.on\s*\{\s*width: 3px;/)
+    expect(rule).not.toContain('width')
+  })
+
+  it('styles the topic message-count badge with the starry-flow cold blue', () => {
+    // Topic 行右侧的 retained 计数徽标:--accent-blue-dim 底 + --accent-blue 文字。
+    const rule = starryFlowRule('.leaf-count')
+    expect(rule).toBeDefined()
+    expect(rule).toContain('background: var(--accent-blue-dim)')
+    expect(rule).toContain('color: var(--accent-blue)')
+  })
+
+  it('folds the subtree with a height transition and settles to the visible/unmounted final state', async () => {
+    ;(api.listTopics as ReturnType<typeof vi.fn>).mockResolvedValue([{ name: 'user-log', partitions: [] }])
+    ;(api.listConsumerGroups as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    const wrapper = mount(ConnectionTree, { props: { connections: [conn('a')] } })
+    await wrapper.find('[data-test="conn-caret"]').trigger('click')
+    // 展开过渡结束态:子列表最终可见(不被折叠壳裁剪)。
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-test="topic-node"]').exists()).toBe(true)
+    })
+    // 收起过渡结束态:子列表最终随 v-if 卸载。
+    await wrapper.find('[data-test="conn-caret"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-test="topic-node"]').exists()).toBe(false)
+    })
   })
 
   it('删除连接 via the context menu does not collapse the row', async () => {

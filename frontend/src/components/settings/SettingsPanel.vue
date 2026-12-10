@@ -40,10 +40,10 @@ const TABS: { id: SettingsTab; icon: string; label: string }[] = [
 const activeTab = ref<SettingsTab>('generic')
 
 const THEME_KEY = 'dbclient-theme'
-type ThemeName = 'dark' | 'light' | 'pink'
-// localStorage 无值或值非法时默认「少女粉」;已有存储值(dark/light)尊重不动。
+type ThemeName = 'dark' | 'light' | 'pink' | 'starry-flow'
+// localStorage 无值或值非法时默认「少女粉」;已有存储值(dark/light/starry-flow)尊重不动。
 function normalizeTheme(v: string | null): ThemeName {
-  return v === 'dark' || v === 'light' ? v : 'pink'
+  return v === 'dark' || v === 'light' || v === 'starry-flow' ? v : 'pink'
 }
 const theme = ref<ThemeName>(normalizeTheme(localStorage.getItem(THEME_KEY)))
 
@@ -279,6 +279,7 @@ async function checkForUpdate(): Promise<void> {
                 <option value="pink">少女粉</option>
                 <option value="dark">深色</option>
                 <option value="light">浅色</option>
+                <option value="starry-flow">星夜流心</option>
               </select>
             </div>
             <div class="mb-3.5" data-test="query-dir-section">
@@ -344,8 +345,12 @@ async function checkForUpdate(): Promise<void> {
                 v-for="id in SKIN_ORDER"
                 :key="id"
                 type="button"
-                class="relative overflow-hidden rounded-[10px] border border-border text-left transition-colors hover:border-accent/60 focus-visible:outline-none"
-                :class="skinStore.preference.selection === id ? 'ring-2 ring-accent' : ''"
+                class="relative overflow-hidden rounded-[10px] border text-left transition-all"
+                :class="
+                  skinStore.preference.selection === id
+                    ? 'border-primary/70 ring-2 ring-primary ring-offset-2 ring-offset-background shadow-glow'
+                    : 'border-border hover:border-accent/60'
+                "
                 data-test="skin-card"
                 :data-skin="id"
                 @mouseenter="skinStore.beginPreview(id)"

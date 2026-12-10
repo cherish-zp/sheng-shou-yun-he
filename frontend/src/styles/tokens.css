@@ -102,25 +102,36 @@
   --radius-md: var(--dbx-radius-md);
   --radius-lg: var(--dbx-radius-lg);
   --radius-xl: var(--dbx-radius-xl);
+  /* —— 玻璃拟态效果令牌(v4 新增 --shadow-*/--blur-*/--ease-* 映射) ——
+     组件只消费这些语义工具类(border-glass-border/shadow-glass/shadow-glow),
+     玻璃值统一在下方三主题块定义,改主题 = 改令牌一处。 */
+  --color-glass-border: var(--glass-border);
+  --color-glass-head: var(--glass-head);
+  --shadow-glass: var(--shadow-glass);
+  --shadow-glow: var(--glow-accent);
+  --ease-glass: var(--ease-glass);
 }
 
 :root {
   color-scheme: light;
-  --background: rgb(255 255 255);
+  /* 面层半透明(玻璃化核心):全仓 bg-background/bg-card/bg-popover/bg-muted
+     消费这些令牌,改此处即全局透出流光皮肤,组件零改动。alpha 保 ≥0.6,
+     popover 更实以保浮层文字可读。 */
+  --background: rgb(255 255 255 / 0.74);
   --foreground: rgb(10 10 10);
   --dbx-foreground-rgb: 10, 10, 10;
-  --card: rgb(255 255 255);
+  --card: rgb(255 255 255 / 0.66);
   --card-foreground: rgb(10 10 10);
-  --popover: rgb(255 255 255);
+  --popover: rgb(255 255 255 / 0.92);
   --popover-foreground: rgb(10 10 10);
-  --primary: rgb(23 23 23);
-  --dbx-primary-rgb: 23, 23, 23;
+  --primary: rgb(0 113 227);
+  --dbx-primary-rgb: 0, 113, 227;
   --primary-foreground: rgb(250 250 250);
-  --secondary: rgb(245 245 245);
+  --secondary: rgb(245 245 245 / 0.6);
   --secondary-foreground: rgb(23 23 23);
-  --muted: rgb(245 245 245);
+  --muted: rgb(245 245 245 / 0.55);
   --muted-foreground: rgb(115 115 115);
-  --accent: rgb(245 245 245);
+  --accent: rgb(245 245 245 / 0.6);
   --accent-foreground: rgb(23 23 23);
   --destructive: rgb(231 0 11);
   --destructive-rgb: 231, 0, 11;
@@ -141,7 +152,7 @@
   --dbx-radius-fixed-4: 4px;
   --dbx-radius-fixed-5: 5px;
   --dbx-radius-fixed-6: 6px;
-  --sidebar: rgb(250 250 250);
+  --sidebar: rgb(250 250 250 / 0.62);
   --sidebar-foreground: rgb(10 10 10);
   --sidebar-primary: rgb(23 23 23);
   --sidebar-primary-foreground: rgb(250 250 250);
@@ -167,6 +178,24 @@
   --dbx-sidebar-header: rgb(250 250 250);
   --dbx-window-top-border: rgb(0 0 0 / 0.35);
   --dbx-viewport-height: 100vh;
+  /* —— 玻璃拟态令牌(深色):描边高光更弱、发光更强以配霓虹质感。 —— */
+  --glass-border: rgb(255 255 255 / 0.1);
+  --glass-border-strong: rgb(255 255 255 / 0.2);
+  --glass-head: rgb(27 27 30 / 0.92);
+  --shadow-glass: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 32px rgb(0 0 0 / 0.5);
+  --glow-accent: 0 0 0 1px color-mix(in srgb, var(--primary) 34%, transparent), 0 4px 24px color-mix(in srgb, var(--primary) 28%, transparent);
+  --ease-glass: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-med: 260ms;
+  /* —— 玻璃拟态令牌(浅色):描边/发光/动效,组件消费语义工具类。 —— */
+  --glass-border: rgb(255 255 255 / 0.7);
+  --glass-border-strong: rgb(255 255 255 / 0.9);
+  --glass-head: rgb(255 255 255 / 0.9); /* sticky 表头专用,比 muted 更实防透字 */
+  --shadow-glass: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 32px rgb(0 0 0 / 0.06);
+  --glow-accent: 0 0 0 1px color-mix(in srgb, var(--primary) 30%, transparent), 0 4px 20px color-mix(in srgb, var(--primary) 22%, transparent);
+  --ease-glass: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-med: 260ms;
   /* JSON/SQL 语法高亮调色板(GitHub 浅色系):MessageDetailDrawer 的 tok-* 与
      SqlEditor 的 HighlightStyle 共用。styles.css 退役后收编为正式 token。 */
   --json-key: #0550ae;
@@ -178,21 +207,21 @@
 
 .dark {
   color-scheme: dark;
-  --background: rgb(19 20 22);
+  --background: rgb(19 20 22 / 0.74);
   --foreground: rgb(215 215 219);
   --dbx-foreground-rgb: 215, 215, 219;
-  --card: rgb(27 27 30);
+  --card: rgb(27 27 30 / 0.68);
   --card-foreground: rgb(215 215 219);
-  --popover: rgb(30 30 32);
+  --popover: rgb(30 30 32 / 0.94);
   --popover-foreground: rgb(221 221 226);
   --primary: rgb(208 208 214);
   --dbx-primary-rgb: 208, 208, 214;
   --primary-foreground: rgb(19 20 22);
-  --secondary: rgb(42 42 45);
+  --secondary: rgb(42 42 45 / 0.6);
   --secondary-foreground: rgb(215 215 219);
-  --muted: rgb(42 42 45);
+  --muted: rgb(42 42 45 / 0.55);
   --muted-foreground: rgb(151 152 157);
-  --accent: rgb(46 47 51);
+  --accent: rgb(46 47 51 / 0.62);
   --accent-foreground: rgb(221 221 226);
   --destructive: rgb(243 98 95);
   --destructive-rgb: 243, 98, 95;
@@ -204,7 +233,7 @@
   --chart-3: rgb(82 82 82);
   --chart-4: rgb(64 64 64);
   --chart-5: rgb(38 38 38);
-  --sidebar: rgb(25 25 28);
+  --sidebar: rgb(25 25 28 / 0.62);
   --sidebar-foreground: rgb(208 208 213);
   --sidebar-primary: rgb(208 208 214);
   --sidebar-primary-foreground: rgb(19 20 22);
@@ -243,19 +272,19 @@
  * 粉主题不含 .dark 形态(应用从不给粉主题挂 .dark 类)。
  */
 [data-theme="pink"] {
-  --background: rgb(255 245 249);
+  --background: rgb(255 245 249 / 0.74);
   --foreground: rgb(71 42 58);
-  --card: rgb(255 253 253);
+  --card: rgb(255 253 253 / 0.68);
   --card-foreground: rgb(71 42 58);
-  --popover: rgb(255 251 253);
+  --popover: rgb(255 251 253 / 0.94);
   --popover-foreground: rgb(71 42 58);
   --primary: rgb(204 51 125);
   --primary-foreground: rgb(255 255 255);
-  --secondary: rgb(253 238 245);
+  --secondary: rgb(253 238 245 / 0.62);
   --secondary-foreground: rgb(71 42 58);
-  --muted: rgb(253 238 245);
+  --muted: rgb(253 238 245 / 0.58);
   --muted-foreground: rgb(143 90 116);
-  --accent: rgb(252 233 242);
+  --accent: rgb(252 233 242 / 0.62);
   --accent-foreground: rgb(71 42 58);
   --destructive: rgb(208 47 92);
   --destructive-foreground: rgb(255 255 255);
@@ -268,7 +297,7 @@
   --warning-bg: rgb(150 89 26 / 0.12);
   --info: rgb(130 80 223);
   --info-bg: rgb(130 80 223 / 0.12);
-  --sidebar: rgb(255 240 247);
+  --sidebar: rgb(255 240 247 / 0.64);
   --sidebar-foreground: rgb(71 42 58);
   --sidebar-primary: rgb(204 51 125);
   --sidebar-primary-foreground: rgb(255 255 255);
@@ -283,6 +312,15 @@
   --dbx-gutter: rgb(253 238 245);
   --dbx-sidebar-header: rgb(253 238 245);
   --dbx-window-top-border: rgb(233 120 177 / 0.3);
+  /* —— 玻璃拟态令牌(少女粉):莓粉发光。 —— */
+  --glass-border: rgb(255 255 255 / 0.75);
+  --glass-border-strong: rgb(255 255 255 / 0.92);
+  --glass-head: rgb(255 253 253 / 0.9);
+  --shadow-glass: 0 1px 2px rgb(233 120 177 / 0.1), 0 8px 32px rgb(233 120 177 / 0.14);
+  --glow-accent: 0 0 0 1px color-mix(in srgb, var(--primary) 30%, transparent), 0 4px 22px rgb(233 120 177 / 0.28);
+  --ease-glass: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-med: 260ms;
   /* JSON/SQL 语法高亮:粉底明度与浅色底接近,沿用浅色系值即可辨
      (legacy pink 同值)。粉主题专用编辑器/警示 token 已由上方
      --warning/--dbx-gutter 等覆盖,无需再单独取值。 */

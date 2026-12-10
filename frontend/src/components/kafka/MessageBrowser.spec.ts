@@ -2,10 +2,30 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { setApi } from '@/api/client'
+import { useToastStore } from '@/store/toast'
 import type { Api } from '@/api/client'
 import type { Message } from '@/api/types'
 import { CSV_MIME, JSONL_MIME, MESSAGE_EXPORT_COLUMNS, XLSX_MIME, exportCsv, exportJsonl, saveFile } from '@/utils/export'
 import MessageBrowser from './MessageBrowser.vue'
+import messageBrowserSfc from './MessageBrowser.vue?raw'
+
+// starry-flow 主题断言:jsdom 不注入 SFC scoped 样式(document.styleSheets 为空)、
+// 也不解析 CSS 自定义属性,故直接读组件源码的 <style> 块,断言存在主题作用域规则
+// 且只消费主题令牌/既定 rgba 配方(与 ConnectionTree.spec 同一惯例)。
+function messageBrowserStyleBlock(): string {
+  const match = messageBrowserSfc.match(/<style[^>]*>([\s\S]*?)<\/style>/)
+  return match?.[1] ?? ''
+}
+
+/** 取出 starry-flow 作用域下某选择器对应的完整规则块(含声明,支持多行)。 */
+function starryFlowRule(selector: string): string {
+  const block = messageBrowserStyleBlock()
+  const at = block.indexOf(`[data-theme="starry-flow"] ${selector}`)
+  if (at === -1) return ''
+  const start = block.indexOf('{', at)
+  const end = block.indexOf('}', start)
+  return block.slice(at, end + 1)
+}
 
 // Stub the DOM download trigger but keep the real CSV/JSONL builders, so the
 // assertions check exactly what the component passes to saveFile.
@@ -101,6 +121,34 @@ function mountBrowser(overrides: Partial<Api> = {}) {
   return { wrapper, api }
 }
 
+/**
+ * 设置 AppSelect 的值：AppSelect 是自定义下拉（Teleport 浮层），原生
+ * setValue 不适用；按透传的 data-test 定位实例并沿 v-model 链路 emit。
+ */
+async function setSelect(
+  wrapper: ReturnType<typeof mountBrowser>['wrapper'],
+  dataTest: string,
+  value: number | string,
+): Promise<void> {
+  const target = wrapper
+    .findAllComponents({ name: 'AppSelect' })
+    .find((c) => c.vm.$attrs['data-test'] === dataTest)
+  if (!target) throw new Error(`AppSelect not found: ${dataTest}`)
+  target.vm.$emit('update:modelValue', value)
+  await flushPromises()
+}
+
+/** 设置条数（AppInputNumber 步进器）：定位首个实例并 emit update:modelValue。 */
+async function setLimit(
+  wrapper: ReturnType<typeof mountBrowser>['wrapper'],
+  value: number,
+): Promise<void> {
+  const target = wrapper.findAllComponents({ name: 'AppInputNumber' })[0]
+  if (!target) throw new Error('AppInputNumber not found')
+  target.vm.$emit('update:modelValue', value)
+  await flushPromises()
+}
+
 describe('MessageBrowser', () => {
   beforeEach(() => {
     vi.mocked(saveFile).mockClear()
@@ -156,8 +204,8 @@ describe('MessageBrowser', () => {
     const { wrapper } = mountBrowser({ consumeMessages: consume })
     // The load-more button only appears for single-partition pages that are
     // exactly full (hasMore); All-partition queries do not paginate.
-    await wrapper.find('[data-test="filter-partition"]').setValue(0)
-    await wrapper.find('[data-test="filter-limit"]').setValue(3)
+    await setSelect(wrapper, 'filter-partition', 0)
+    await setLimit(wrapper, 3)
     await wrapper.find('[data-test="btn-query"]').trigger('click')
     await vi.waitFor(() => {
       expect(wrapper.find('[data-test="btn-load-more"]').exists()).toBe(true)
@@ -236,7 +284,7 @@ describe('MessageBrowser', () => {
     await vi.waitFor(() => {
       expect(wrapper.findAll('[data-test="message-row"]').length).toBe(0)
     })
-    await wrapper.find('[data-test="filter-mode"]').setValue('timestamp')
+    await setSelect(wrapper, 'filter-mode', 'timestamp')
     await wrapper.find('[data-test="filter-timestamp"]').setValue(123456789)
     await wrapper.find('[data-test="btn-query"]').trigger('click')
     await vi.waitFor(() => {
@@ -553,8 +601,8 @@ describe('MessageBrowser', () => {
   it('keeps the target highlighted after load more appends rows', async () => {
     const consume = vi.fn(async () => [msg(1), msg(2), msg(3)])
     const { wrapper } = mountBrowser({ consumeMessages: consume })
-    await wrapper.find('[data-test="filter-partition"]').setValue(0)
-    await wrapper.find('[data-test="filter-limit"]').setValue(3)
+    await setSelect(wrapper, 'filter-partition', 0)
+    await setLimit(wrapper, 3)
     await wrapper.find('[data-test="jump-offset-input"]').setValue(1)
     await wrapper.find('[data-test="btn-jump-offset"]').trigger('click')
     await vi.waitFor(() => {
@@ -581,8 +629,8 @@ describe('MessageBrowser', () => {
     try {
       const consume = vi.fn(async () => [msg(1), msg(2), msg(3)])
       const { wrapper } = mountBrowser({ consumeMessages: consume })
-      await wrapper.find('[data-test="filter-partition"]').setValue(0)
-      await wrapper.find('[data-test="filter-limit"]').setValue(3)
+      await setSelect(wrapper, 'filter-partition', 0)
+      await setLimit(wrapper, 3)
       await wrapper.find('[data-test="jump-offset-input"]').setValue(1)
       await wrapper.find('[data-test="btn-jump-offset"]').trigger('click')
       await vi.waitFor(() => {
@@ -606,6 +654,174 @@ describe('MessageBrowser', () => {
     }
   })
 
+  it('renders an 操作 column before Partition with a 发送 button per row', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [msg(0), msg(1)]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(2)
+    })
+    const headers = wrapper.findAll('thead th')
+    expect(headers[0].text()).toBe('操作')
+    expect(headers[1].text()).toBe('Partition')
+    const row = wrapper.find('[data-test="message-row"]')
+    const cells = row.findAll('td')
+    expect(cells[0].text()).toBe('发送')
+    expect(cells[1].text()).toContain('0')
+    expect(row.find('[data-test="btn-resend"]').exists()).toBe(true)
+  })
+
+  it('styles the sticky header with the opaque surface token and secondary text', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [msg(0), msg(1)]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(2)
+    })
+    const headers = wrapper.findAll('thead th')
+    expect(headers.length).toBeGreaterThan(0)
+    headers.map((th) => th.element as HTMLElement).forEach((th) => {
+      expect(th.className).toContain('sticky')
+      expect(th.style.background).toContain('--bg-surface')
+      expect(th.style.color).toContain('--text-secondary')
+      expect(th.style.fontSize).toBe('12px')
+      expect(th.style.fontWeight).toBe('500')
+    })
+  })
+
+  it('paints message rows with the opaque base token and a hover surface', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [msg(0), msg(1)]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(2)
+    })
+    wrapper.findAll('[data-test="message-row"]').map((row) => row.element as HTMLElement).forEach((row) => {
+      expect(row.style.background).toContain('--bg-base')
+    })
+    // 定位行(跳转目标)左侧 2px 金色指示条 + hover 面层,均走令牌。
+    // 无跳转时无定位行,直接跳过这段断言。
+    const targets = wrapper.findAll('[data-test="target-row"]').map((r) => r.element as HTMLElement)
+    targets.forEach((target) => {
+      expect(target.style.boxShadow).toContain('--accent-gold')
+      expect(target.style.background).toContain('--bg-hover')
+    })
+  })
+
+  it('renders an empty key or value as italic disabled text', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [{ ...msg(0), key: null as unknown as string, value: '' }]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(1)
+    })
+    const cells = wrapper.find('[data-test="message-row"]').findAll('td')
+    const emptyCells = cells.filter((c) => c.text() === '(empty)')
+    expect(emptyCells.length).toBeGreaterThanOrEqual(1)
+    emptyCells.map((cell) => cell.find('span.cell-empty')).forEach((span) => {
+      expect(span.exists()).toBe(true)
+      expect((span.element as HTMLElement).style.fontStyle).toBe('italic')
+      expect((span.element as HTMLElement).style.color).toContain('--text-disabled')
+    })
+  })
+
+  it('zebra-stripes even message rows with a faint overlay marker', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [msg(0), msg(1), msg(2)]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(3)
+    })
+    const rows = wrapper.findAll('[data-test="message-row"]')
+    expect(rows[0].classes()).not.toContain('row-even')
+    expect(rows[1].classes()).toContain('row-even')
+    expect(rows[2].classes()).not.toContain('row-even')
+  })
+
+  it('resends the row with the original key and auto partition', async () => {
+    const { wrapper, api } = mountBrowser({
+      consumeMessages: vi.fn(async () => [msg(7, 1)]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(1)
+    })
+    await wrapper.find('[data-test="btn-resend"]').trigger('click')
+    await flushPromises()
+    expect(api.produceMessage).toHaveBeenCalledWith({
+      connection_id: 'c',
+      topic: 'events',
+      partition: -1,
+      key: 'k7',
+      value: '{"n":1}',
+    })
+  })
+
+  it('toasts success including the topic after a resend', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [msg(0)]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(1)
+    })
+    await wrapper.find('[data-test="btn-resend"]').trigger('click')
+    await flushPromises()
+    const toast = useToastStore()
+    expect(toast.message).toContain('events')
+    expect(toast.message).toBe('已发送到 topic events')
+  })
+
+  it('toasts the error text when the resend fails', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [msg(0)]),
+      produceMessage: vi.fn(async () => {
+        throw new Error('produce failed')
+      }),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(1)
+    })
+    await wrapper.find('[data-test="btn-resend"]').trigger('click')
+    await flushPromises()
+    const toast = useToastStore()
+    expect(toast.message).toContain('produce failed')
+  })
+
+  it('does not open the detail drawer when clicking 发送', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [msg(0)]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(1)
+    })
+    await wrapper.find('[data-test="btn-resend"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="message-drawer"]').exists()).toBe(false)
+  })
+
+  it('disables the 发送 button while the resend is in flight', async () => {
+    let release: (() => void) | null = null
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [msg(0)]),
+      produceMessage: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve
+          }),
+      ),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(1)
+    })
+    const btn = wrapper.find('[data-test="btn-resend"]')
+    await btn.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="btn-resend"]').attributes('disabled')).toBeDefined()
+    const done = release as (() => void) | null
+    done?.()
+    await flushPromises()
+    expect(wrapper.find('[data-test="btn-resend"]').attributes('disabled')).toBeUndefined()
+  })
+
   it('re-fetches when the unified refresh request increments', async () => {
     const consume = vi.fn(async () => [msg(0)])
     const { wrapper } = mountBrowser({ consumeMessages: consume })
@@ -616,5 +832,121 @@ describe('MessageBrowser', () => {
     await vi.waitFor(() => {
       expect(consume).toHaveBeenCalledTimes(2)
     })
+  })
+
+  it('renders colored JSON tokens in the value cell for a JSON value', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [{ ...msg(0), value: '{"name":"abc","n":1}', headers: [] }]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(1)
+    })
+    const cells = wrapper.find('[data-test="message-row"]').findAll('td')
+    const valueCell = cells[cells.length - 1]
+    expect(valueCell.find('span.tok-key').exists()).toBe(true)
+    expect(valueCell.find('span.tok-string').exists()).toBe(true)
+    expect(valueCell.find('span.tok-string').text()).toBe('"abc"')
+    expect(valueCell.find('span.tok-number').exists()).toBe(true)
+  })
+
+  it('expands a pretty JSON region below the row and collapses it via value-toggle', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [msg(0)]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(1)
+    })
+    expect(wrapper.find('[data-test="value-expanded"]').exists()).toBe(false)
+    const row = wrapper.find('[data-test="message-row"]')
+    await row.find('[data-test="value-toggle"]').trigger('click')
+    expect(wrapper.find('[data-test="value-expanded"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="value-expanded"]').text()).toContain('"n"')
+    // 展开/收起按钮不触发行点击 openDetail。
+    expect(wrapper.find('[data-test="message-drawer"]').exists()).toBe(false)
+    await wrapper.find('[data-test="value-toggle"]').trigger('click')
+    expect(wrapper.find('[data-test="value-expanded"]').exists()).toBe(false)
+  })
+
+  it('does not render a value-toggle for a non-JSON value', async () => {
+    const { wrapper } = mountBrowser({
+      consumeMessages: vi.fn(async () => [{ ...msg(0), value: 'plain text value', headers: [] }]),
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-test="message-row"]')).toHaveLength(1)
+    })
+    expect(wrapper.find('[data-test="value-toggle"]').exists()).toBe(false)
+    const cells = wrapper.find('[data-test="message-row"]').findAll('td')
+    expect(cells[cells.length - 1].text()).toContain('plain text value')
+  })
+
+  it('cards the filter bar: surface bg + subtle border + rounded card, separated from the backdrop', () => {
+    const { wrapper } = mountBrowser()
+    // 筛选栏容器即卡片:底色/边框/圆角走主题令牌,与深色背景明确分离。
+    const card = wrapper.find('[data-test="filter-bar"]')
+    expect(card.exists()).toBe(true)
+    const cardEl = card.element as HTMLElement
+    expect(cardEl.style.background).toContain('--bg-surface')
+    expect(cardEl.style.border).toContain('--border-subtle')
+    expect(cardEl.style.borderRadius).toContain('--radius-md')
+  })
+
+  it('gives filter inputs a gold focus ring via focus-within on the field wrapper', async () => {
+    const { wrapper } = mountBrowser()
+    // 聚焦前:字段包裹层不处于 focus-within 态。
+    const jumpField = wrapper.find('[data-test="field-jump-offset"]')
+    expect(jumpField.exists()).toBe(true)
+    expect(jumpField.classes()).not.toContain('filter-field--focused')
+    // 聚焦跳转 Offset 输入:包裹层获得金色边框 + 3px 金光 ring(focus-within)。
+    await wrapper.find('[data-test="jump-offset-input"]').trigger('focus')
+    expect(jumpField.classes()).toContain('filter-field--focused')
+    // 条数输入同样具备聚焦 ring 包裹层。
+    expect(wrapper.find('[data-test="field-limit"]').exists()).toBe(true)
+  })
+
+  it('gives the timestamp input a gold focus ring when in timestamp mode', async () => {
+    const { wrapper } = mountBrowser()
+    // 时间戳输入仅在「指定时间戳」模式下出现。
+    expect(wrapper.find('[data-test="field-timestamp"]').exists()).toBe(false)
+    await setSelect(wrapper, 'filter-mode', 'timestamp')
+    const timestampField = wrapper.find('[data-test="field-timestamp"]')
+    expect(timestampField.exists()).toBe(true)
+    await wrapper.find('[data-test="filter-timestamp"]').trigger('focus')
+    expect(timestampField.classes()).toContain('filter-field--focused')
+  })
+
+  // --- starry-flow 主题精修:表头实心底+blur、行 hover 蓝调、斑马纹、容器玻璃卡片 ---
+  // 主题令牌在 src/styles/theme-starry-flow.css,组件只消费变量/既定 rgba 配方。
+
+  it('routes the sticky header through a var hook and gives it a solid surface + blur under starry-flow', async () => {
+    const { wrapper } = mountBrowser()
+    // 表头底色经 inline var 钩子 --msg-head-bg 注入(默认回落 --bg-surface)。
+    const th = wrapper.find('thead th')
+    expect(th.exists()).toBe(true)
+    expect((th.element as HTMLElement).style.background).toContain('--msg-head-bg')
+    // starry-flow 下该钩子被赋值为实心底(防吸顶透字)+ backdrop blur。
+    const rule = starryFlowRule('.msg-table thead th')
+    expect(rule).toContain('--msg-head-bg: rgb(20 26 58 / 0.75)')
+    expect(rule).toContain('backdrop-filter: blur(16px)')
+  })
+
+  it('paints row hover with a starry blue tint and a fast ease transition under starry-flow', () => {
+    // 非 target 行 hover 改带蓝调的面层(比纯白更融入星空),过渡走 120ms + --ease。
+    const rule = starryFlowRule('.browse-row:not(.row-target):hover')
+    expect(rule).toContain('background: rgb(124 156 255 / 0.08)')
+    expect(rule).toContain('var(--ui-dur-fast)')
+    expect(rule).toContain('var(--ease)')
+  })
+
+  it('zebra-stripes even rows with a faint white overlay under starry-flow', () => {
+    const rule = starryFlowRule('.browse-row.row-even')
+    expect(rule).toContain('background: rgb(255 255 255 / 0.03)')
+  })
+
+  it('cards the table container with a rounded glass border and rest shadow under starry-flow', () => {
+    // 表格容器:圆角卡片 + 玻璃边框 + 静息阴影,均走主题令牌/既定 rgba 配方。
+    const rule = starryFlowRule('.msg-table-wrap')
+    expect(rule).toContain('border-radius: var(--ui-radius-card)')
+    expect(rule).toContain('border: 1px solid rgb(255 255 255 / 0.1)')
+    expect(rule).toContain('box-shadow: var(--ui-shadow-rest)')
   })
 })

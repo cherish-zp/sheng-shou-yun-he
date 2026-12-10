@@ -104,6 +104,19 @@ describe('ProducerPanel', () => {
     expect(options).toEqual(['自动', '0', '1'])
   })
 
+  it('lays the five scalar fields out in one two-column grid row set', () => {
+    // UI 优化:topic/partition/压缩/key/批量行数 收进同一个两列网格,不再各占一整行。
+    const { wrapper } = mountPanel()
+    const grid = wrapper.find('[data-test="produce-fields"]')
+    expect(grid.exists()).toBe(true)
+    expect(grid.classes().join(' ')).toContain('grid-cols-2')
+    for (const t of ['input-topic', 'input-key', 'input-partition', 'input-compression', 'input-count']) {
+      expect(grid.find(`[data-test="${t}"]`).exists()).toBe(true)
+    }
+    // 面板加宽以容纳两列(不再是 480 窄面板)。
+    expect(wrapper.find('[data-test="producer-dialog"]').classes().join(' ')).toContain('w-[720px]')
+  })
+
   it('produces a message with key/value/partition', async () => {
     const { wrapper, api } = mountPanel()
     await wrapper.find('[data-test="input-key"]').setValue('order-1')

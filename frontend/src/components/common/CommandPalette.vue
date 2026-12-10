@@ -228,7 +228,7 @@ watch([activeIndex, results, open], async () => {
       @click.self="close"
     >
       <div
-        class="flex max-h-[70vh] w-[560px] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg"
+        class="flex max-h-[70vh] w-[560px] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-lg border border-glass-border bg-popover/80 text-popover-foreground shadow-glass backdrop-blur-xl backdrop-saturate-150"
         data-test="palette-panel"
         @click.stop
       >

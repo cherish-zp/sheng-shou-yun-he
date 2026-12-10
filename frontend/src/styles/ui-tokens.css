@@ -1,0 +1,73 @@
+/*
+ * UI 现代化令牌层（中后台克制基调，Linear/Vercel/Notion 风）。
+ *
+ * 与皮肤系统分层共存：本文件只承载「控件层」的设计令牌（主色/中性/圆角/
+ * 阴影/动效），皮肤流光背景由 skin/* + tokens.css 承载。控件只消费这里的
+ * 语义变量，改主题 = 改此处一处。
+ *
+ * 禁止在组件里写死色值/时长/缓动——一律消费下列变量。
+ */
+
+:root {
+  /* 主色 */
+  --ui-primary: #2b6cff;
+  --ui-primary-hover: #1e5ae6;
+  --ui-primary-active: #1748c4;
+  --ui-primary-soft: rgb(43 108 255 / 0.1); /* 选中浅底 / 聚焦 ring */
+  --ui-primary-soft-strong: rgb(43 108 255 / 0.18);
+
+  /* slate 中性色 */
+  --ui-slate-50: #f8fafc;
+  --ui-slate-100: #f1f5f9;
+  --ui-slate-200: #e2e8f0;
+  --ui-slate-300: #cbd5e1;
+  --ui-slate-400: #94a3b8;
+  --ui-slate-500: #64748b;
+  --ui-slate-600: #475569;
+  --ui-slate-900: #0f172a;
+
+  /* 语义映射（控件层统一走这组，便于暗色模式后续扩展） */
+  --ui-control-bg: #ffffff;
+  --ui-control-border: var(--ui-slate-200);
+  --ui-control-border-hover: var(--ui-primary);
+  --ui-control-text: var(--ui-slate-900);
+  --ui-control-text-muted: var(--ui-slate-500);
+  --ui-option-hover-bg: var(--ui-slate-100); /* 选项 hover 背景 #F1F5F9 */
+  --ui-overlay-bg: #ffffff;
+
+  /* 圆角三档 */
+  --ui-radius-control: 8px;
+  --ui-radius-overlay: 12px;
+  --ui-radius-card: 14px;
+
+  /* 阴影三档 */
+  --ui-shadow-rest: 0 1px 2px rgb(15 23 42 / 0.06);
+  --ui-shadow-hover: 0 4px 12px rgb(15 23 42 / 0.1);
+  --ui-shadow-popup: 0 8px 24px rgb(15 23 42 / 0.12);
+
+  /* 动效（统一 200ms / cubic-bezier(0.4,0,0.2,1)，禁 0ms 突变） */
+  --ui-dur: 200ms;
+  --ui-dur-fast: 120ms;
+  --ui-dur-micro: 180ms; /* 按钮微动效（上浮/按压）专用时长 */
+  --ui-dur-slow: 240ms;
+  --ui-ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* 控件高度三档 */
+  --ui-h-sm: 28px;
+  --ui-h: 32px;
+  --ui-h-lg: 36px;
+
+  /* 聚焦 ring（3px 半透明主色） */
+  --ui-ring: 0 0 0 3px var(--ui-primary-soft);
+}
+
+/* 暗色模式变量化预留（当前应用默认浅色，扩展时在此覆盖即可）。 */
+.dark {
+  --ui-control-bg: rgb(15 23 42 / 0.7);
+  --ui-control-border: rgb(148 163 184 / 0.25);
+  --ui-control-text: #e2e8f0;
+  --ui-control-text-muted: #94a3b8;
+  --ui-option-hover-bg: rgb(148 163 184 / 0.14);
+  --ui-overlay-bg: #1e293b;
+  --ui-primary-soft: rgb(43 108 255 / 0.22);
+}

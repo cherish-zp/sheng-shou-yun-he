@@ -310,21 +310,22 @@ const emptyColspan = computed(
 </script>
 
 <template>
-  <!-- DBX 皮肤:粘性表头 bg-muted、行 hover bg-accent/50、分隔线 border-border;
-       width:max-content 列多时按内容自然宽度横向滚动,min-w-full 列少时铺满。 -->
+  <!-- DBX 皮肤:粘性表头 bg-glass-head(半透明够实+blur 防滚动透字)、行 hover
+       bg-accent/50、分隔线 border-border; width:max-content 列多时按内容自然宽度
+       横向滚动,min-w-full 列少时铺满。 -->
   <table ref="rootEl" class="w-max min-w-full border-collapse text-[13px]" :data-test="`${testPrefix}-grid`">
     <thead>
       <tr>
         <!-- 行首操作列:每行挂删除按钮(悬停行显现)。 -->
         <th
           v-if="rowActions"
-          class="row-action sticky top-0 z-[1] w-[34px] min-w-[34px] border-b border-border bg-muted px-2 py-1.5 text-center align-middle font-medium select-none"
+          class="row-action sticky top-0 z-[1] w-[34px] min-w-[34px] border-b border-border bg-glass-head px-2 py-1.5 text-center align-middle font-medium select-none"
           aria-hidden="true"
         ></th>
         <!-- 行首复选框列:全选/清空(批量标记删除用)。 -->
         <th
           v-if="selectable"
-          class="row-check sticky top-0 z-[1] w-[30px] min-w-[30px] border-b border-border bg-muted px-2 py-1.5 text-center align-middle font-medium select-none"
+          class="row-check sticky top-0 z-[1] w-[30px] min-w-[30px] border-b border-border bg-glass-head px-2 py-1.5 text-center align-middle font-medium select-none"
         >
           <input
             type="checkbox"
@@ -339,7 +340,7 @@ const emptyColspan = computed(
           v-for="(c, ci) in columns"
           :key="c.name"
           :data-test="`${testPrefix}-col`"
-          class="sticky top-0 z-[1] border-b border-border bg-muted px-2.5 py-1.5 text-left align-middle font-medium whitespace-nowrap select-none"
+          class="sticky top-0 z-[1] border-b border-border bg-glass-head px-2.5 py-1.5 text-left align-middle font-medium whitespace-nowrap select-none"
           :class="[
             sortable ? 'th-sort cursor-pointer transition-colors hover:bg-accent/60' : '',
             nosortFirstColumn && ci === 0 ? 'col-nosort cursor-default' : '',

@@ -132,7 +132,8 @@ export function blobOrbitKeyframes(b: SkinBlob, width: number, height: number): 
     const t = i / samples
     const theta = b.orbitPhase + (b.orbitDirection >= 0 ? 1 : -1) * 2 * Math.PI * t
     const x = cx + rx * Math.cos(theta)
-    const y = cy - ry * Math.sin(theta)
+    // CSS y 向下:取 +sin 让正向公转的下半程视觉向下流(用户契约)。
+    const y = cy + ry * Math.sin(theta)
     kfs.push({ offset: t, transform: `translate(${round2(x)}px, ${round2(y)}px)` })
   }
   return kfs
@@ -166,7 +167,7 @@ export function blobStaticPose(b: SkinBlob, width: number, height: number): { x:
   const ry = b.orbitRadius.y * height
   return {
     x: cx + rx * Math.cos(b.orbitPhase),
-    y: cy - ry * Math.sin(b.orbitPhase),
+    y: cy + ry * Math.sin(b.orbitPhase),
     scale: b.fromScale,
     opacity: b.opacityRange[0],
   }
@@ -198,7 +199,8 @@ export function meteorFlightKeyframes(m: SkinMeteorStreak, width: number, height
   const startX = m.startX * width
   const startY = (1 - m.startY) * height
   const dx = Math.cos(rad) * dist
-  const dy = Math.sin(rad) * dist
+  // CSS y 向下:取 -sin 让流星向下坠落(用户契约:流光向下)。
+  const dy = -Math.sin(rad) * dist
   const at = (o: number, opacity: number): SkinKeyframe => {
     const p = Math.min(1, Math.max(0, (o - m.flightStart) / Math.max(1e-6, m.flightEnd - m.flightStart)))
     return {

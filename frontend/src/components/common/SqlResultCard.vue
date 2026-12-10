@@ -504,11 +504,11 @@ function onRowDelete(rowIndex: number): void {
 </script>
 
 <template>
-  <!-- DBX 皮肤:卡片圆角描边 bg-card,头部摘要区 bg-muted/40;操作区全部
-       Button(ghost 小号)。flex:none:结果卡内含 overflow:auto 的表格,禁
-       收缩后超出部分交给外层容器滚动(见下方注释保留)。 -->
-  <div class="flex flex-none flex-col overflow-hidden rounded-lg border border-border bg-card" data-test="result-card" @keydown="onRootKeydown">
-    <div class="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
+  <!-- DBX 皮肤:卡片圆角描边 bg-card(半透明令牌)+ shadow-glass,头部摘要区
+       bg-glass-head/60;操作区全部 Button(ghost 小号)。flex:none:结果卡内含
+       overflow:auto 的表格,禁收缩后超出部分交给外层容器滚动(见下方注释保留)。 -->
+  <div class="flex flex-none flex-col overflow-hidden rounded-lg border border-border bg-card shadow-glass" data-test="result-card" @keydown="onRootKeydown">
+    <div class="flex items-center gap-2 border-b border-border bg-glass-head/60 px-3 py-1.5">
       <span class="size-2 shrink-0 rounded-full" :class="dotClass" data-test="result-status-dot"></span>
       <div
         class="stmt min-w-0 flex-1 cursor-pointer font-mono text-xs text-muted-foreground"
@@ -644,9 +644,9 @@ function onRowDelete(rowIndex: number): void {
       <table class="w-full border-collapse text-xs" data-test="result-table">
         <thead>
           <tr>
-            <th class="rownum sticky top-0 z-[1] w-[34px] min-w-[34px] border-b border-border bg-muted px-2 py-1 text-right align-middle font-medium text-muted-foreground">#</th>
-            <th v-if="rowDelete" class="row-action sticky top-0 z-[1] w-[34px] min-w-[34px] border-b border-border bg-muted px-2 py-1 text-center align-middle font-medium" title="删除该行(按主键定位)"></th>
-            <th v-if="selectable" class="checkcell sticky top-0 z-[1] w-[30px] min-w-[30px] border-b border-border bg-muted px-2 py-1 text-center align-middle font-medium">
+            <th class="rownum sticky top-0 z-[1] w-[34px] min-w-[34px] border-b border-border bg-glass-head px-2 py-1 text-right align-middle font-medium text-muted-foreground">#</th>
+            <th v-if="rowDelete" class="row-action sticky top-0 z-[1] w-[34px] min-w-[34px] border-b border-border bg-glass-head px-2 py-1 text-center align-middle font-medium" title="删除该行(按主键定位)"></th>
+            <th v-if="selectable" class="checkcell sticky top-0 z-[1] w-[30px] min-w-[30px] border-b border-border bg-glass-head px-2 py-1 text-center align-middle font-medium">
               <input
                 type="checkbox"
                 data-test="row-check-all"
@@ -659,7 +659,7 @@ function onRowDelete(rowIndex: number): void {
             <th
               v-for="(col, ci) in columns"
               :key="ci"
-              class="sticky top-0 z-[1] border-b border-border bg-muted px-2 py-1 text-left align-middle font-medium whitespace-nowrap text-muted-foreground"
+              class="sticky top-0 z-[1] border-b border-border bg-glass-head px-2 py-1 text-left align-middle font-medium whitespace-nowrap text-muted-foreground"
               :title="col.type ? `${col.name}(${col.type})` : col.name"
             >
               <!-- 字段名一行,类型小字第二行,避免类型只在悬浮提示里不可见。 -->

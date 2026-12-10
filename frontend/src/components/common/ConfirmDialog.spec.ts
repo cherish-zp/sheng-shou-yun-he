@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 
 // The dialog teleports to <body>, so assertions and clicks target document.body.
@@ -69,5 +70,18 @@ describe('ConfirmDialog', () => {
     mount(ConfirmDialog, { props: { show: true, message: '删除？' } })
     const ok = dialog()?.querySelector('[data-test="confirm-dialog-ok"]') as HTMLButtonElement
     expect(ok.disabled).toBe(false)
+  })
+
+  // 弹窗进出场:面板出现时带过渡类(enter-active),文案正常渲染。
+  // 关闭 VTU 默认的 <Transition> 桩,并以 show:false→true 触发 enter(非 appear)。
+  it('applies an enter transition class to the panel when shown', async () => {
+    const wrapper = mount(ConfirmDialog, {
+      props: { show: false, message: '删除？' },
+      global: { stubs: { transition: false } },
+    })
+    await wrapper.setProps({ show: true })
+    await nextTick()
+    expect(dialog()?.classList.contains('dialog-enter-active')).toBe(true)
+    expect(dialog()?.textContent).toContain('删除？')
   })
 })

@@ -11,6 +11,8 @@
 @import "tw-animate-css";
 @import "./tokens.css";
 @import "./legacy.css";
+@import "./ui-tokens.css";
+@import "./theme-starry-flow.css";
 
 @layer base {
   * {
@@ -21,6 +23,13 @@
   body,
   #app {
     height: 100%;
+  }
+
+  /* #app 抬到 z-index:1：星夜流心背景层 Teleport 到 body（z-index:0），
+     内容须绘制在夜空之上；#app 建层叠上下文后其内部 z 仍自洽。 */
+  #app {
+    position: relative;
+    z-index: 1;
   }
 
   body {
@@ -107,6 +116,36 @@
   }
   .sidebar::-webkit-scrollbar-track, .files-sidebar::-webkit-scrollbar-track { background: transparent; }
 
+  /* 主内容区统一细滚动条:仅作用于 .layout 内的 <main>(消息表格滚动容器、
+     SQL 控制台、结果区等),sidebar/files-sidebar 保留各自 9px 规则。颜色/
+     尺寸一律消费 ui-tokens 中性令牌,不写死色值;hover 加深一档。 */
+  :root {
+    --ui-scrollbar-size: 8px;
+    --ui-scrollbar-thumb: var(--ui-slate-400);
+    --ui-scrollbar-thumb-hover: var(--ui-slate-500);
+  }
+  .layout main {
+    scrollbar-width: thin;
+    scrollbar-color: var(--ui-scrollbar-thumb) transparent;
+  }
+  .layout main ::-webkit-scrollbar {
+    width: var(--ui-scrollbar-size);
+    height: var(--ui-scrollbar-size);
+  }
+  .layout main ::-webkit-scrollbar-thumb {
+    background: var(--ui-scrollbar-thumb);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  .layout main ::-webkit-scrollbar-thumb:hover {
+    background: var(--ui-scrollbar-thumb-hover);
+    background-clip: content-box;
+  }
+  .layout main ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
   /* 等宽字体统一走 DBX 的 --font-mono(Fira Code 优先)。 */
   code,
   pre,
@@ -116,5 +155,98 @@
 
   ::selection {
     background: color-mix(in srgb, var(--primary) 22%, transparent);
+  }
+}
+
+/* —— 玻璃拟态复用类(继承式):类内只消费令牌工具类,不写死 rgba/px。
+   改主题 = 改 tokens.css 令牌一处,这些类与全 app 面层同步生效。 —— */
+@layer components {
+  /* 玻璃面板:半透明面 + 高光细边 + 柔和投影。 */
+  .glass-panel {
+    background-color: var(--card);
+    border-color: var(--glass-border);
+    box-shadow: var(--shadow-glass);
+  }
+  /* sticky 表头:用更实的 --glass-head 防滚动透字。 */
+  .glass-head {
+    background-color: var(--glass-head);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  /* 霓虹描边:accent 渐变高光边(点缀,不大面积用)。 */
+  .neon-border {
+    border-color: color-mix(in srgb, var(--primary) 38%, transparent);
+    box-shadow: var(--glow-accent);
+  }
+  /* 聚焦/悬浮发光环。 */
+  .glow-focus:focus-visible {
+    box-shadow: var(--glow-accent);
+  }
+  /* 微动效:按钮按压回弹 + 悬浮上移。 */
+  .press-scale {
+    transition:
+      transform var(--dur-fast) var(--ease-glass),
+      box-shadow var(--dur-fast) var(--ease-glass);
+  }
+  .press-scale:active {
+    transform: scale(0.98);
+  }
+  .hover-lift {
+    transition:
+      transform var(--dur-med) var(--ease-glass),
+      box-shadow var(--dur-med) var(--ease-glass);
+  }
+  .hover-lift:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--glow-accent);
+  }
+  /* 表格行渐入(WAAPI 不可用时的 CSS 兜底)。 */
+  .row-enter {
+    animation: row-fade-up var(--dur-med) var(--ease-glass) both;
+  }
+  /* 主 CTA:primary→accent 渐变 + 发光 + 悬浮上移,用于最高频的醒目按钮。 */
+  .btn-hero {
+    background-image: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--primary) 88%, var(--accent)),
+      var(--primary)
+    );
+    border-color: var(--glass-border-strong);
+    box-shadow: var(--glow-accent);
+    transition:
+      box-shadow var(--dur-med) var(--ease-glass),
+      filter var(--dur-fast) var(--ease-glass),
+      transform var(--dur-fast) var(--ease-glass);
+  }
+  .btn-hero:hover {
+    filter: saturate(1.15) brightness(1.06);
+    box-shadow:
+      var(--glow-accent),
+      0 0 28px color-mix(in srgb, var(--primary) 42%, transparent);
+  }
+  .btn-hero:active {
+    transform: scale(0.98);
+    filter: brightness(0.96);
+  }
+}
+
+@keyframes row-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .press-scale,
+  .hover-lift,
+  .row-enter {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
   }
 }

@@ -151,7 +151,7 @@ function listText(nums: number[]): string {
     <!-- Teleported: the sidebar's backdrop-filter would otherwise become the
          containing block for position:fixed and pin the drawer to the sidebar
          edge instead of the window's right side. -->
-    <div v-if="show && topic" class="fixed inset-y-0 right-0 z-[1000] flex w-96 flex-col border-l border-border bg-background text-foreground shadow-lg" data-test="topic-detail-drawer">
+    <div v-if="show && topic" class="fixed inset-y-0 right-0 z-[1000] flex w-96 flex-col border-l border-glass-border bg-background/80 text-foreground shadow-glass backdrop-blur-xl backdrop-saturate-150" data-test="topic-detail-drawer">
     <div class="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
       <span class="min-w-0 truncate text-[15px] font-semibold">Topic 详情 <span class="ml-1 font-mono text-[13px] text-muted-foreground">{{ topic }}</span></span>
       <Button variant="ghost" size="sm" class="h-7 w-7 flex-none p-0 text-muted-foreground" data-test="drawer-close" type="button" @click="emit('close')">✕</Button>

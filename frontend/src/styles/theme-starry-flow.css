@@ -1,0 +1,152 @@
+/*
+ * 「星夜流心」主题：深蓝紫渐变夜空 + 密布星点 + 底部地平线光晕。
+ *
+ * 与早期「纯黑工作台」版的根本区别：
+ * - 背景是「整幅铺满、通透明亮」的深蓝紫渐变夜空（不是死黑 #0B0E14），
+ *   从上(深)到下(亮)有明确层次 + 底部地平线光晕向上发散；
+ * - 所有面板/卡片改「半透明 + 背景模糊」玻璃拟态，让星空从下面透出来；
+ * - 光晕方向：底部地平线向上发散（早期误为左上/右下圆斑）。
+ *
+ * 通过 data-theme="starry-flow" 切换；不依赖 .dark 类（自包含暗色令牌）。
+ * 该主题下 App.vue 渲染 StarryFlowBackdrop（夜空），不渲染流光皮肤。
+ */
+
+:root[data-theme="starry-flow"] {
+  color-scheme: dark;
+
+  /* —— 背景层（半透明玻璃，让夜空透出且不灰蒙）—— */
+  --bg-base: rgb(20 26 58 / 0.35); /* 主内容区：低饱和、高通透 */
+  --bg-surface: rgb(30 38 78 / 0.42); /* 卡片/面板：清透玻璃 */
+  --bg-elevated: rgb(28 34 72 / 0.88); /* 浮层/下拉（高不透明保可读） */
+  --bg-hover: rgb(255 255 255 / 0.06);
+
+  /* 玻璃拟态：saturate+brightness 是去「灰蒙感」的关键 */
+  --glass-blur: blur(24px) saturate(180%) brightness(1.1);
+  --glass-border: rgb(255 255 255 / 0.14);
+  --glass-inset-highlight: inset 0 1px 0 rgb(255 255 255 / 0.12);
+  --glass-inset-shade: inset 0 -1px 0 rgb(0 0 0 / 0.2);
+  --glass-outer-shadow: 0 4px 20px rgb(0 0 0 / 0.25);
+
+  /* —— 强调色 —— */
+  --accent: #7c9cff; /* 主强调色：星空蓝 */
+  --accent-glow: rgb(124 156 255 / 0.35);
+  --accent-gold: #f0b860; /* 暖金，仅主 CTA */
+  --accent-blue: #5b8def;
+  --accent-blue-dim: rgb(124 156 255 / 0.2);
+
+  /* —— 文字层级（对比度见自查报告，均 ≥ 4.5:1）—— */
+  --text-primary: #eef1f8;
+  --text-secondary: #b4bdd4;
+  --text-tertiary: #8892ad;
+  --text-disabled: #5a6380;
+
+  /* —— 边框 —— */
+  --border-subtle: rgb(255 255 255 / 0.06);
+  --border-strong: rgb(255 255 255 / 0.12);
+
+  /* —— 圆角 / 阴影 / 动效 —— */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-popup: 0 12px 32px rgb(0 0 0 / 0.55);
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-fast: 150ms;
+  --dur-base: 220ms;
+  --dur-slow: 400ms;
+
+  /* —— 接到现有 shadcn/控件体系（组件零改动换装）—— */
+  --background: transparent; /* 主区透明，让夜空透出 */
+  --foreground: var(--text-primary);
+  --card: var(--bg-base); /* 卡片半透明玻璃 */
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-elevated); /* 浮层高不透明保可读 */
+  --popover-foreground: var(--text-primary);
+  /* 主按钮（发送/查询等 default variant）：实心星空蓝 + 深色字，对比度约 8:1。
+     不能用 --accent（那是 rgb(.../0.2) 半透明悬停色），否则主按钮被冲成近白块。 */
+  --primary: #7c9cff;
+  --primary-foreground: #0d1026;
+  --secondary: var(--bg-hover);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--bg-hover);
+  --muted-foreground: var(--text-secondary);
+  --accent: var(--accent-blue-dim);
+  --accent-foreground: var(--text-primary);
+  --border: var(--border-subtle);
+  --input: var(--border-strong);
+  --ring: var(--accent);
+  --sidebar: var(--bg-surface); /* 侧栏半透明玻璃 */
+  --sidebar-foreground: var(--text-primary);
+  --sidebar-border: rgb(255 255 255 / 0.08);
+
+  /* 状态色 */
+  --success: #6ee7a0;
+  --warning: var(--accent-gold);
+  --info: var(--accent-blue);
+
+  /* JSON 高亮（夜空暗色专用） */
+  --json-key: #7fb4ff;
+  --json-string: #a5d6a7;
+  --json-number: #f0b860;
+  --json-boolean: #c792ea;
+  --json-null: var(--text-tertiary);
+
+  /* chrome */
+  --dbx-chrome: var(--bg-surface);
+  --dbx-content: transparent;
+  --dbx-window-top-border: rgb(124 156 255 / 0.25);
+
+  /* 滚动条 */
+  --ui-scrollbar-thumb: var(--border-strong);
+}
+
+/*
+ * 星夜流心主题下的面层覆盖（继承式，主题作用域，无 !important）：
+ * - 根容器/主内容区透明，让整幅夜空（渐变+星点+地平线光晕）透出；
+ * - 侧栏/右栏/顶栏改「半透明 + 背景模糊」玻璃拟态，夜空透出、数据区仍可读。
+ * 覆盖 Layout 的 bg-background/45、bg-sidebar/50 半透明白面层（那会把夜空
+ * 冲淡成灰白）。
+ *
+ * 弹层已 Teleport 到 body / 为面板兄弟节点，故这些元素加 backdrop-filter
+ * 不会困住 position:fixed 弹层。
+ */
+[data-theme="starry-flow"] .layout {
+  background: transparent;
+}
+[data-theme="starry-flow"] .sidebar,
+[data-theme="starry-flow"] .files-sidebar {
+  background: var(--bg-surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-color: var(--glass-border);
+  box-shadow:
+    var(--glass-inset-highlight),
+    var(--glass-inset-shade),
+    var(--glass-outer-shadow);
+}
+
+/*
+ * 顶栏（标题栏）可读性专项：ghost 按钮原本继承 --ui-control-text（近白但叠在
+ * 半透明玻璃上被夜空透光冲淡），且低 opacity 图标几乎不可见。这里给顶栏一层
+ * 更实的深色玻璃底 + 下发光细边，并把按钮文字/图标统一提到次级文字色、hover
+ * 提到主文字色，保证对顶栏背景 ≥ 4.5:1（--text-secondary 对深底约 7:1）。
+ * 颜色只消费主题令牌，不写死色值；顶栏自身加 backdrop-filter 是安全的（弹层
+ * 已 Teleport 到 body / 为面板兄弟节点，不会困住 fixed 弹层）。
+ */
+[data-theme="starry-flow"] header[style*="--wails-draggable"] {
+  background: rgb(13 16 38 / 0.55);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-color: rgb(255 255 255 / 0.08);
+}
+
+/* 顶栏内所有交互按钮（含 ghost 的 refresh/update/new-query/settings/docs/sql-files）：
+   文字默认次级色，hover 提到主文字色；图标从低对比提到 0.85。 */
+[data-theme="starry-flow"] header[style*="--wails-draggable"] button {
+  color: var(--text-secondary);
+}
+[data-theme="starry-flow"] header[style*="--wails-draggable"] button:hover {
+  color: var(--text-primary);
+}
+[data-theme="starry-flow"] header[style*="--wails-draggable"] button svg {
+  opacity: 0.85;
+}

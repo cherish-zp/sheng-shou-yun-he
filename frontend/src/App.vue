@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useConnectionsStore } from '@/store/connections'
 import { useSkinStore } from '@/store/skin'
 import type { Connection } from '@/api/types'
@@ -7,6 +7,7 @@ import Layout from '@/components/layout/Layout.vue'
 import NewConnectionModal from '@/components/connection/NewConnectionModal.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import SkinBackdrop from '@/components/skin/SkinBackdrop.vue'
+import StarryFlowBackdrop from '@/components/theme/StarryFlowBackdrop.vue'
 import { useSkinBootstrap } from '@/composables/useSkinBootstrap'
 
 // 皮肤启动:setup 同步执行(先于首渲染)——load() 读偏好,随机模式抽一次。
@@ -26,8 +27,22 @@ const deleteConfirmMessage = computed(() =>
     : '',
 )
 
+// 当前主题：读 documentElement 的 data-theme（SettingsPanel.apply 切换），
+// MutationObserver 使其响应式——星夜流心主题下换用主题自带三层背景、停用流光皮肤。
+const currentTheme = ref(document.documentElement.getAttribute('data-theme') ?? 'pink')
+let themeObserver: MutationObserver | null = null
+const isStarryFlow = computed(() => currentTheme.value === 'starry-flow')
+
 onMounted(() => {
   void store.load()
+  themeObserver = new MutationObserver(() => {
+    currentTheme.value = document.documentElement.getAttribute('data-theme') ?? 'pink'
+  })
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+})
+
+onBeforeUnmount(() => {
+  themeObserver?.disconnect()
 })
 
 function openNew(): void {
@@ -61,11 +76,11 @@ async function confirmRemove(): Promise<void> {
 
 <template>
   <div class="app-root">
-    <!-- 全局唯一动态皮肤背景:fixed 铺满视口;负 z 层级使其绘制在 body 背景之上、
-         所有内容之下——Layout 根/顶栏/侧栏 bg-*/85 半透明即透出皮肤,无需给布局
-         引入新的 stacking context(也不涉 backdrop-filter,fixed 弹层不受困)。 -->
+    <!-- 全局唯一动态背景:星夜流心主题用主题自带三层背景(不透明面层,光晕不侵数据区);
+         其余主题用流光皮肤 backdrop。fixed 铺满视口、负 z 层级绘制在内容之下。 -->
     <div class="pointer-events-none fixed inset-0 z-[-1]" aria-hidden="true">
-      <SkinBackdrop :skin="skinStore.currentSkin" />
+      <StarryFlowBackdrop v-if="isStarryFlow" />
+      <SkinBackdrop v-else :skin="skinStore.currentSkin" />
     </div>
     <Layout
       :connections="store.connections"

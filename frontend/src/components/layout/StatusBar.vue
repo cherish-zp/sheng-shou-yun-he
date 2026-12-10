@@ -23,12 +23,15 @@ const online = computed(() => Object.values(store.statusById).filter((s) => s ==
 
 <template>
   <!-- DBX 化:flat 底(bg-muted/30)+ 语义 token 文字,数字列用 tabular-nums
-       对齐;错误消息截断展示,版本/署名恒定不换行。 -->
+       对齐;错误消息截断展示,版本/署名恒定不换行。status-bar 为星夜流心主题
+       作用域钩子(scoped 样式据此重绘底色/上边框/文字色);online-dot 为「在线」
+       金色 pulse 指示点,仅在星夜流心主题下着色 + 动画(见文件末 scoped 样式),
+       不影响其余主题。 -->
   <footer
-    class="flex flex-none items-center justify-between gap-4 border-t border-border bg-muted/30 px-4 py-1 text-xs text-muted-foreground"
+    class="status-bar flex flex-none items-center justify-between gap-4 border-t border-glass-border bg-muted/30 px-4 py-1 text-xs text-muted-foreground"
     data-test="status-bar"
   >
-    <span class="tabular-nums whitespace-nowrap" data-test="status-count">连接 {{ total }} · 在线 {{ online }}</span>
+    <span class="tabular-nums whitespace-nowrap" data-test="status-count">连接 {{ total }} · 在线 <span class="online-dot" data-test="status-online-dot"></span>{{ online }}</span>
     <span class="flex min-w-0 items-center gap-2">
       <span v-if="store.error" class="min-w-0 truncate text-destructive" data-test="status-error">最近错误：{{ store.error }}</span>
       <Badge v-if="props.readonly" variant="destructive" class="px-1.5 py-0 text-[10px]" data-test="status-readonly">只读</Badge>
@@ -37,3 +40,37 @@ const online = computed(() => Object.values(store.statusById).filter((s) => s ==
     </span>
   </footer>
 </template>
+
+<style scoped>
+/* 「星夜流心」暗色主题适配:仅在该主题作用域下生效,只消费主题令牌、不写死
+   色值/时长,其余主题保持原 bg-muted/30 + glass-border 外观不变。
+   - 底色/上边框/文字色:覆盖默认的 bg-muted/30、border-glass-border、
+     text-muted-foreground(本 scoped 选择器带 data-v,优先级高于 Tailwind 工具类);
+   - online-dot:金色圆点 + 2s pulse(opacity 0.4→1 循环),缓动走 --ease。 */
+[data-theme="starry-flow"] .status-bar {
+  background: var(--bg-surface);
+  border-top-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+[data-theme="starry-flow"] .online-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 3px;
+  border-radius: 9999px;
+  background: var(--accent-gold);
+  vertical-align: middle;
+  animation: status-online-pulse 2s var(--ease) infinite;
+}
+
+@keyframes status-online-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+</style>

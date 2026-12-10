@@ -665,7 +665,7 @@ function onTabDragEnd(): void {
 
 <template>
   <div
-    class="layout flex h-screen flex-col bg-background/85 text-foreground"
+    class="layout flex h-screen flex-col bg-background/45 text-foreground"
     :class="[
       { resizing, 'files-resizing': filesResizing },
       resizing || filesResizing ? 'cursor-col-resize select-none' : '',
@@ -682,7 +682,7 @@ function onTabDragEnd(): void {
          定高 40px 与 macOS 标题栏视觉融合;padding-left 78px 给左上角红绿灯
          留位(标准位三枚按钮约 60px 宽,余量让品牌标识与红绿灯不贴)。 -->
     <header
-      class="z-10 flex h-10 flex-none items-center gap-1 border-b border-border bg-background/85 pr-3 pl-[78px]"
+      class="z-10 flex h-10 flex-none items-center gap-1 border-b border-glass-border bg-background/45 pr-3 pl-[78px]"
       data-test="topbar"
       style="--wails-draggable: drag"
     >
@@ -776,7 +776,7 @@ function onTabDragEnd(): void {
 
     <div class="flex min-h-0 flex-1">
       <aside
-        class="sidebar flex-none overflow-auto bg-sidebar/85 text-sidebar-foreground"
+        class="sidebar flex-none overflow-auto border-r border-glass-border bg-sidebar/50 text-sidebar-foreground"
         :style="{ width: `${sidebarWidth}px` }"
         data-test="sidebar"
       >
@@ -813,14 +813,14 @@ function onTabDragEnd(): void {
       <main class="flex min-w-0 flex-1 flex-col">
         <!-- DBX 风格 tab 条:底部贯通分隔线,激活项 bg-accent + 上/侧边框与
              内容区相连;关闭钮 lucide X(12px),非激活 tab 悬停才出现。 -->
-        <div v-if="tabs.openTabs.length" class="flex flex-none items-end gap-1 border-b border-border px-2 pt-1">
+        <div v-if="tabs.openTabs.length" class="flex flex-none items-end gap-1 border-b border-glass-border px-2 pt-1">
           <div
             v-for="(t, i) in tabs.openTabs"
             :key="t.id"
             class="group flex h-8 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-t-md border border-b-0 px-2.5 text-[13px] whitespace-nowrap transition-colors"
             :class="[
-              t.id === tabs.activeTabId
-                ? 'active border-border bg-accent text-foreground'
+                          t.id === tabs.activeTabId
+                ? 'active border-glass-border bg-accent text-foreground shadow-glow'
                 : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground',
               dragFrom === i ? 'dragging opacity-50' : '',
             ]"
@@ -869,7 +869,7 @@ function onTabDragEnd(): void {
 
       <aside
         v-if="filesOpen"
-        class="files-sidebar flex-none overflow-auto border-l border-border bg-sidebar/85 text-sidebar-foreground"
+        class="files-sidebar flex-none overflow-auto border-l border-glass-border bg-sidebar/50 text-sidebar-foreground"
         :style="{ width: `${filesWidth}px` }"
         data-test="files-sidebar"
       >
@@ -879,14 +879,17 @@ function onTabDragEnd(): void {
 
     <StatusBar :readonly="readonlyMode" />
 
-    <!-- 全局轻提示浮层:由 toast store 驱动,底部居中,自动消失在 store 内定时。 -->
-    <div
-      v-if="toast.message"
-      class="pointer-events-none fixed bottom-[46px] left-1/2 z-[1500] max-w-[70vw] -translate-x-1/2 rounded-md border border-border bg-popover px-4 py-2 text-[13px] text-foreground shadow-md"
-      data-test="toast"
-    >
-      {{ toast.message }}
-    </div>
+    <!-- 全局轻提示浮层:由 toast store 驱动,底部居中,自动消失在 store 内定时。
+         <Transition> 提供淡入 + 上浮进出场(toast-enter-*,见底部样式)。 -->
+    <Transition name="toast">
+      <div
+        v-if="toast.message"
+        class="pointer-events-none fixed bottom-[46px] left-1/2 z-[1500] max-w-[70vw] -translate-x-1/2 rounded-md border border-border bg-popover px-4 py-2 text-[13px] text-foreground shadow-md"
+        data-test="toast"
+      >
+        {{ toast.message }}
+      </div>
+    </Transition>
 
     <ProducerPanel
       v-if="activeTopic"
@@ -965,5 +968,20 @@ function onTabDragEnd(): void {
 @keyframes update-dot-pulse {
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(0.82); opacity: 0.55; }
+}
+
+/* Toast 进出场:淡入 + 上浮(translateY(8px)→0 + opacity),240ms --ui-ease。
+   时长/缓动一律消费 ui-tokens 令牌,不写死。Tailwind 的 -translate-x-1/2 走
+   translate 属性,与这里的 transform 叠加,不冲突。 */
+.toast-enter-active,
+.toast-leave-active {
+  transition:
+    opacity var(--ui-dur-slow) var(--ui-ease),
+    transform var(--ui-dur-slow) var(--ui-ease);
+}
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
 }
 </style>

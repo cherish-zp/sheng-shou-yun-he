@@ -80,7 +80,7 @@ function onDelete(): void {
 </script>
 
 <template>
-  <div class="flex h-full flex-col text-[13px]" data-test="files-panel">
+  <div class="files-panel flex h-full flex-col text-[13px]" data-test="files-panel">
     <div class="flex flex-none items-center gap-1.5 px-3 pt-3 pb-2 font-semibold text-foreground">
       <FileText class="size-3.5 text-muted-foreground" />
       SQL文件
@@ -132,14 +132,16 @@ function onDelete(): void {
     <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto px-2 pb-2.5">
       <!-- 文件名与归属行两个 span 必须保持相邻行书写:Vue 模板空白压缩会把
            换行空白节点移除,条目 text() 才能是「文件名+归属」连续文本。 -->
+      <!-- file-item / file-item--active 为星夜流心主题作用域钩子:scoped 样式据此
+           绘制 hover 平滑过渡(--dur-fast --ease)与选中项左侧金色指示条(宽度过渡)。 -->
       <button
         v-for="(f, i) in files"
         :key="f.name"
         type="button"
-        class="flex w-full flex-none cursor-pointer flex-col items-start gap-px rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
+        class="file-item flex w-full flex-none cursor-pointer flex-col items-start gap-px rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
         :class="
           consoleApi?.currentFile() === f.name
-            ? 'active bg-accent font-medium text-foreground'
+            ? 'active file-item--active bg-accent font-medium text-foreground'
             : 'text-muted-foreground hover:text-foreground'
         "
         :data-test="`files-item-${i}`"
@@ -157,3 +159,50 @@ function onDelete(): void {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 「星夜流心」暗色主题适配:仅在该主题作用域下生效,只消费主题令牌、不写死
+   色值/时长,其余主题保持原外观不变。
+   - 面板底色走 --bg-surface,与主区分隔的上/左边框走 --border-subtle;
+     右栏外层 .files-sidebar(Layout)的 glass 边框在深色下会退化成 currentColor,
+     这里用 :global 一并压到 --border-subtle(不改动 Layout.vue)。
+   - 文件项 hover:背景/文字色平滑过渡走 --dur-fast + --ease。
+   - 选中项左侧金色指示条:.file-item 常驻一根 0 宽伪元素,选中(.file-item--active)
+     时宽度过渡到 3px,得到「生长」动效。 */
+[data-theme="starry-flow"] .files-panel {
+  background: var(--bg-surface);
+}
+
+[data-theme="starry-flow"] .file-item {
+  position: relative;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+[data-theme="starry-flow"] .file-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 0;
+  height: 60%;
+  border-radius: 9999px;
+  background: var(--accent-gold);
+  transform: translateY(-50%);
+  transition: width var(--dur-fast) var(--ease);
+}
+
+[data-theme="starry-flow"] .file-item--active::before {
+  width: 3px;
+}
+
+[data-theme="starry-flow"] .file-item--active {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+:global([data-theme="starry-flow"] .files-sidebar) {
+  border-left-color: var(--border-subtle);
+}
+</style>

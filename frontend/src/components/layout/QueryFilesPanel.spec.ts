@@ -193,4 +193,19 @@ describe('QueryFilesPanel', () => {
     // 归属立刻解析为「MySQL · 名称B」,而不是「未知连接」,无需重开面板。
     expect(wrapper.find('[data-test="files-meta-0"]').text()).toBe('MySQL · 名称B')
   })
+
+  // --- 「星夜流心」暗色主题适配 -------------------------------------------------
+  // jsdom 不套用外部样式表,金色指示条由 scoped 样式的
+  // [data-theme="starry-flow"] 块基于 file-item--active 类绘制;这里断言该稳定
+  // class 钩子:选中项挂上指示条类、未选中项没有。
+
+  it('选中项挂上金色指示条类钩子,未选中项没有(星夜流心主题据此绘制左侧金条)', async () => {
+    appMocks.ListQueryFiles.mockResolvedValue([file('a.sql'), file('b.sql', 'conn-2')])
+    const consoleApi = fakeConsoleApi('a.sql')
+    const wrapper = mountPanel(consoleApi)
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="files-item-0"]').classes()).toContain('file-item--active')
+    expect(wrapper.find('[data-test="files-item-1"]').classes()).not.toContain('file-item--active')
+  })
 })

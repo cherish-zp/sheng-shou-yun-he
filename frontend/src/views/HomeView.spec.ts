@@ -41,4 +41,22 @@ describe('HomeView', () => {
     // 不再有「后续将扩展」一类未完成承诺。
     expect(wrapper.text()).not.toContain('后续将扩展')
   })
+
+  it('starry-flow 主题:功能卡片为玻璃卡、标题为渐变文字、数据源为玻璃胶囊', () => {
+    const wrapper = mount(HomeView)
+    // 功能卡片:挂玻璃卡类(背景/边框/backdrop-filter 与 hover 上浮均由该类承载)。
+    const cards = wrapper.findAll('[data-test="feature-card"]')
+    expect(cards.length).toBeGreaterThan(0)
+    for (const card of cards) {
+      expect(card.classes()).toContain('glass-card')
+    }
+    // 标题:渐变文字类。
+    expect(wrapper.find('[data-test="home-title"]').classes()).toContain('title-gradient')
+    // 数据源胶囊:玻璃胶囊类。
+    const badges = wrapper.findAll('[data-test="home-source-badge"]')
+    expect(badges.length).toBeGreaterThan(0)
+    for (const badge of badges) {
+      expect(badge.classes()).toContain('glass-badge')
+    }
+  })
 })

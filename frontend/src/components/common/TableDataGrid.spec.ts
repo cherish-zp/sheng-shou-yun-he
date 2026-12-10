@@ -89,6 +89,19 @@ describe('TableDataGrid 向后兼容(不传新增 props)', () => {
   })
 })
 
+describe('TableDataGrid 玻璃化', () => {
+  it('sticky 表头用半透明玻璃底 bg-glass-head,不残留实色 bg-muted(防滚动透字又不挡背景)', () => {
+    const w = mount(TableDataGrid, { props: baseProps() })
+    const heads = w.findAll('thead th')
+    expect(heads.length).toBeGreaterThan(0)
+    for (const th of heads) {
+      expect(th.classes()).toContain('sticky')
+      expect(th.classes()).toContain('bg-glass-head')
+      expect(th.classes()).not.toContain('bg-muted')
+    }
+  })
+})
+
 describe('TableDataGrid 新行(批量插入)', () => {
   it('pendingRows 渲染在主体行之后并绿色高亮', () => {
     const w = mount(TableDataGrid, { props: baseProps({ pendingRows: [['9', 'new']] }) })

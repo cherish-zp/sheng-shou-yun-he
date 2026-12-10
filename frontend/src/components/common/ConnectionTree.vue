@@ -87,6 +87,14 @@ function typeMeta(conn: Connection): { label: string; letter: string } {
   return TYPE_META[conn.type] ?? { label: conn.type, letter: conn.type.charAt(0).toUpperCase() || '?' }
 }
 
+// 已有专属子树容器的数据源类型。各容器原本是 v-if/v-else-if 互斥链,改为独立
+// v-if(承载折叠过渡的 Transition)后,末尾的「暂未支持」兜底分支必须显式排除
+// 这些类型,否则会在已支持类型上也渲染兜底文案。
+const SUBTREE_TYPES = new Set(['kafka', 'redis', 'clickhouse', 'mysql', 'tidb', 'hive', 'postgres', 'es'])
+function isUnsupportedType(type: string): boolean {
+  return !SUBTREE_TYPES.has(type)
+}
+
 const STATUS_LABEL: Record<ConnectionStatus, string> = {
   unknown: '未连接',
   connecting: '连接中…',
@@ -196,6 +204,18 @@ const errorByConn = ref<Record<string, string>>({})
 const searchByConn = ref<Record<string, string>>({})
 const groupSearchByConn = ref<Record<string, string>>({})
 const activeSectionByConn = ref<Record<string, string>>({})
+// 当前浏览的 Topic(按连接):Topic 行左侧选中指示条的依据。树自身不持有外层
+// tab 状态,这里在打开 Topic(双击 / 右键「打开消息浏览」)时记录最后一次打开
+// 的 Topic,作为行内选中指示的唯一信号(仅本组件内闭环,不改数据流)。
+const activeTopicByConn = ref<Record<string, string>>({})
+function isActiveTopic(connId: string, name: string): boolean {
+  return activeTopicByConn.value[connId] === name
+}
+// openTopic 统一入口:先记选中态再透传原 open-topic 事件,负载与语义不变。
+function openTopic(connId: string, name: string, partitions: number[]): void {
+  activeTopicByConn.value[connId] = name
+  emit('open-topic', connId, name, partitions)
+}
 
 // --- 搜索防抖:输入框即时回显,过滤结果延迟重算 ------------------------------
 // 上方 7 个搜索词 Record 仍由各搜索框 v-model 直写(输入即时回显),过滤侧
@@ -934,7 +954,7 @@ function onCtxSelect(key: string): void {
       emit('delete', m.connId)
       break
     case 'browse':
-      emit('open-topic', m.connId, m.name, (topicsByConn.value[m.connId] ?? []).find((t) => t.name === m.name)?.partitions.map((p) => p.id) ?? [])
+      openTopic(m.connId, m.name, (topicsByConn.value[m.connId] ?? []).find((t) => t.name === m.name)?.partitions.map((p) => p.id) ?? [])
       break
     case 'detail':
       detailMeta.value = { connId: m.connId, topic: m.name, edit: false }
@@ -1307,7 +1327,7 @@ function exportTopics(conn: Connection): void {
 
 <template>
   <div class="conn-tree px-2 pt-2.5 pb-3 text-[13px] text-foreground" data-test="connection-tree">
-    <Button class="mb-2.5 w-full" type="button" data-test="btn-new" @click="emit('new')">
+    <Button class="btn-hero mb-2.5 w-full" type="button" data-test="btn-new" @click="emit('new')">
       <Plus class="size-4" aria-hidden="true" />
       新建连接
     </Button>
@@ -1330,6 +1350,9 @@ function exportTopics(conn: Connection): void {
         @drop="onConnDrop(conn, $event)"
         @dragend="onConnDragEnd"
       >
+        <!-- 左侧选中指示条:选中(展开/激活)时宽度 0→3px 过渡,主色取
+             --ui-primary;独立 span 承载(该行 ::before/::after 已被拖拽指示线占用)。 -->
+        <span class="tree-indicator" :class="{ on: isExpanded(conn.id) }" data-test="conn-active-bar" aria-hidden="true" />
         <span
           class="flex size-4 shrink-0 items-center justify-center transition-transform"
           :class="isExpanded(conn.id) ? 'open rotate-90 text-foreground' : 'text-muted-foreground'"
@@ -1383,7 +1406,9 @@ function exportTopics(conn: Connection): void {
         </span>
       </div>
 
-      <div v-if="isExpanded(conn.id) && (conn.type === 'kafka' || conn.type === 'redis')" class="ml-4 border-l border-border pl-2">
+      <Transition name="collapse">
+        <div v-if="isExpanded(conn.id) && (conn.type === 'kafka' || conn.type === 'redis')" class="conn-subtree">
+          <div class="conn-subtree-inner ml-4 border-l border-border pl-2">
         <div v-if="loadingByConn[conn.id]" class="px-1 py-1 text-muted-foreground" data-test="tree-loading">加载中…</div>
         <div v-else-if="errorByConn[conn.id]" class="px-1 py-1 text-destructive" data-test="tree-error">{{ errorByConn[conn.id] }}</div>
         <template v-else>
@@ -1542,12 +1567,14 @@ function exportTopics(conn: Connection): void {
               <div
                 v-for="t in filteredTopics(conn.id)"
                 :key="t.name"
-                class="leaf group flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-accent"
+                class="leaf group relative flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-accent"
                 data-test="topic-node"
                 :title="`${t.name} (${t.partitions.length} 分区)`"
-                @dblclick="emit('open-topic', conn.id, t.name, t.partitions.map((p) => p.id))"
+                @dblclick="openTopic(conn.id, t.name, t.partitions.map((p) => p.id))"
                 @contextmenu.prevent.stop="openTopicMenu($event, conn.id, t.name, t.partitions.length)"
               >
+                <!-- 左侧选中指示条:当前浏览的 Topic 行显示,宽度 0→3px 过渡。 -->
+                <span class="tree-indicator" :class="{ on: isActiveTopic(conn.id, t.name) }" data-test="topic-active-bar" aria-hidden="true" />
                 <input
                   v-if="isSelectMode(conn.id)"
                   type="checkbox"
@@ -1631,8 +1658,12 @@ function exportTopics(conn: Connection): void {
             </template>
           </template>
         </template>
-      </div>
-      <div v-else-if="isExpanded(conn.id) && conn.type === 'clickhouse'" class="ml-4 border-l border-border pl-2">
+          </div>
+        </div>
+      </Transition>
+      <Transition name="collapse">
+        <div v-if="isExpanded(conn.id) && conn.type === 'clickhouse'" class="conn-subtree">
+          <div class="conn-subtree-inner ml-4 border-l border-border pl-2">
         <div v-if="loadingByConn[conn.id]" class="px-1 py-1 text-muted-foreground" data-test="tree-loading">加载中…</div>
         <div v-else-if="errorByConn[conn.id]" class="px-1 py-1 text-destructive" data-test="tree-error">{{ errorByConn[conn.id] }}</div>
         <template v-else>
@@ -1694,8 +1725,12 @@ function exportTopics(conn: Connection): void {
           </template>
           <div v-if="(chSub.dbsOf(conn.id) ?? []).length === 0" class="leaf muted px-1.5 py-1 text-muted-foreground" data-test="ch-db-empty">（无数据库）</div>
         </template>
-      </div>
-      <div v-else-if="isExpanded(conn.id) && (conn.type === 'mysql' || conn.type === 'tidb')" class="ml-4 border-l border-border pl-2">
+          </div>
+        </div>
+      </Transition>
+      <Transition name="collapse">
+        <div v-if="isExpanded(conn.id) && (conn.type === 'mysql' || conn.type === 'tidb')" class="conn-subtree">
+          <div class="conn-subtree-inner ml-4 border-l border-border pl-2">
         <div v-if="loadingByConn[conn.id]" class="px-1 py-1 text-muted-foreground" data-test="tree-loading">加载中…</div>
         <div v-else-if="errorByConn[conn.id]" class="px-1 py-1 text-destructive" data-test="tree-error">{{ errorByConn[conn.id] }}</div>
         <template v-else>
@@ -1758,8 +1793,12 @@ function exportTopics(conn: Connection): void {
           </template>
           <div v-if="(mysqlSub.dbsOf(conn.id) ?? []).length === 0" class="leaf muted px-1.5 py-1 text-muted-foreground" data-test="mysql-db-empty">（无数据库）</div>
         </template>
-      </div>
-      <div v-else-if="isExpanded(conn.id) && conn.type === 'hive'" class="ml-4 border-l border-border pl-2">
+          </div>
+        </div>
+      </Transition>
+      <Transition name="collapse">
+        <div v-if="isExpanded(conn.id) && conn.type === 'hive'" class="conn-subtree">
+          <div class="conn-subtree-inner ml-4 border-l border-border pl-2">
         <div v-if="loadingByConn[conn.id]" class="px-1 py-1 text-muted-foreground" data-test="tree-loading">加载中…</div>
         <div v-else-if="errorByConn[conn.id]" class="px-1 py-1 text-destructive" data-test="tree-error">{{ errorByConn[conn.id] }}</div>
         <template v-else>
@@ -1820,8 +1859,12 @@ function exportTopics(conn: Connection): void {
           </template>
           <div v-if="(hiveSub.dbsOf(conn.id) ?? []).length === 0" class="leaf muted px-1.5 py-1 text-muted-foreground" data-test="hive-db-empty">（无数据库）</div>
         </template>
-      </div>
-      <div v-else-if="isExpanded(conn.id) && conn.type === 'postgres'" class="ml-4 border-l border-border pl-2">
+          </div>
+        </div>
+      </Transition>
+      <Transition name="collapse">
+        <div v-if="isExpanded(conn.id) && conn.type === 'postgres'" class="conn-subtree">
+          <div class="conn-subtree-inner ml-4 border-l border-border pl-2">
         <div v-if="loadingByConn[conn.id]" class="px-1 py-1 text-muted-foreground" data-test="tree-loading">加载中…</div>
         <div v-else-if="errorByConn[conn.id]" class="px-1 py-1 text-destructive" data-test="tree-error">{{ errorByConn[conn.id] }}</div>
         <template v-else>
@@ -1914,8 +1957,12 @@ function exportTopics(conn: Connection): void {
           </template>
           <div v-if="(pgDBs[conn.id] ?? []).length === 0" class="leaf muted px-1.5 py-1 text-muted-foreground" data-test="pg-db-empty">（无数据库）</div>
         </template>
-      </div>
-      <div v-else-if="isExpanded(conn.id) && conn.type === 'es'" class="ml-4 border-l border-border pl-2">
+          </div>
+        </div>
+      </Transition>
+      <Transition name="collapse">
+        <div v-if="isExpanded(conn.id) && conn.type === 'es'" class="conn-subtree">
+          <div class="conn-subtree-inner ml-4 border-l border-border pl-2">
         <div v-if="loadingByConn[conn.id]" class="px-1 py-1 text-muted-foreground" data-test="tree-loading">加载中…</div>
         <div v-else-if="errorByConn[conn.id]" class="px-1 py-1 text-destructive" data-test="tree-error">{{ errorByConn[conn.id] }}</div>
         <template v-else>
@@ -2083,10 +2130,16 @@ function exportTopics(conn: Connection): void {
             </template>
           </template>
         </template>
-      </div>
-      <div v-else-if="isExpanded(conn.id)" class="ml-4 border-l border-border pl-2">
+          </div>
+        </div>
+      </Transition>
+      <Transition name="collapse">
+        <div v-if="isExpanded(conn.id) && isUnsupportedType(conn.type)" class="conn-subtree">
+          <div class="conn-subtree-inner ml-4 border-l border-border pl-2">
         <div class="leaf muted px-1.5 py-1 text-muted-foreground" data-test="type-unsupported">{{ typeMeta(conn).label }} 类型暂未支持</div>
-      </div>
+          </div>
+        </div>
+      </Transition>
     </div>
     <TopicDetailDrawer
       :show="!!detailMeta"
@@ -2264,4 +2317,59 @@ function exportTopics(conn: Connection): void {
 /* 分组标题 hover 显现的可点击态(动态 component 上无法用 group-hover 表达)。 */
 .group-label.clickable { cursor: pointer; transition: background 0.12s ease, color 0.12s ease; }
 .group-label.clickable:hover { background: var(--primary); color: var(--accent-foreground); }
+
+/* 左侧选中指示条:连接行(展开/激活)与 Topic 行(当前浏览)共用。未选中
+   宽度 0、选中 3px,宽度过渡统一 --ui-dur-fast / --ui-ease;主色只消费
+   --ui-primary,不写死色值。独立 span 承载以避开 conn-row 已占用的伪元素。 */
+.tree-indicator {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 0;
+  height: 1rem;
+  border-radius: 9999px;
+  background: var(--ui-primary);
+  transition: width var(--ui-dur-fast) var(--ui-ease);
+  pointer-events: none;
+}
+.tree-indicator.on { width: 3px; }
+
+/* starry-flow 暗色主题:主强调色是暖金(--accent-gold),故选中指示条改金色,
+   数字徽标(Topic 行 retained 计数)改星空冷色(--accent-blue-dim 底 / --accent-blue 文字)。
+   只消费主题令牌、不写死色值;作用域 [data-theme="starry-flow"] 保证其他主题走上面的
+   --ui-primary 原样,宽度过渡(0→3px)与定位不变。 */
+[data-theme="starry-flow"] .tree-indicator.on { background: var(--accent-gold); }
+[data-theme="starry-flow"] .leaf-count { background: var(--accent-blue-dim); color: var(--accent-blue); }
+
+/* 星夜流心细节打磨:
+   - Topic 行 hover 轻微左移(translateX(2px)),只动 transform 不重排;
+   - 当前浏览 Topic 的左侧选中竖条改亮蓝渐变 + 蓝色辉光(原为暖金),
+     让「正在浏览哪个 topic」在星空冷色调下更醒目。
+   作用域 [data-theme="starry-flow"],其余主题保持原样。 */
+[data-theme="starry-flow"] .leaf.group[data-test="topic-node"] {
+  transition:
+    background-color var(--dur-fast, 150ms) var(--ease, ease),
+    transform 180ms ease;
+}
+[data-theme="starry-flow"] .leaf.group[data-test="topic-node"]:hover {
+  transform: translateX(2px);
+}
+[data-theme="starry-flow"] .tree-indicator.on {
+  background: linear-gradient(to bottom, #7c9cff, #5b7cff);
+  box-shadow: 0 0 8px rgb(124 156 255 / 0.6);
+}
+
+/* 项 hover 底色过渡:在 Tailwind transition-colors 之上统一时长与缓动,
+   避免「同族交互各用各的时长」。 */
+.conn-row, .leaf { transition-duration: var(--ui-dur-fast); transition-timing-function: var(--ui-ease); }
+
+/* 分组(连接子树)折叠高度过渡:grid-template-rows 0fr→1fr 实现真正的
+   auto 高度折叠,transition 走 --ui-dur / --ui-ease;收起后元素随 v-if 卸载,
+   折叠动画期间由 Transition 保持挂载,故不跳变。jsdom 下过渡时长为 0,
+   用例直接断言最终态即可。 */
+.conn-subtree { display: grid; grid-template-rows: 1fr; }
+.conn-subtree-inner { min-height: 0; overflow: hidden; }
+.collapse-enter-active, .collapse-leave-active { transition: grid-template-rows var(--ui-dur) var(--ui-ease); }
+.collapse-enter-from, .collapse-leave-to { grid-template-rows: 0fr; }
 </style>

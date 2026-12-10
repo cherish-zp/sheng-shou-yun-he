@@ -89,4 +89,28 @@ describe('StatusBar', () => {
     expect(badge.exists()).toBe(true)
     expect(badge.text()).toBe('只读')
   })
+
+  // --- 「星夜流心」暗色主题适配 -------------------------------------------------
+  // jsdom 不套用外部样式表,主题令牌的实际取值无法在测试中求值;这里断言主题作用域
+  // 所依赖的稳定 class 钩子与指示点元素。真正的取色(--bg-surface/--accent-gold)、
+  // pulse 动画与缓动时长都写在组件 scoped 样式的 [data-theme="starry-flow"] 块内,
+  // 不影响其余主题。
+
+  it('exposes the status-bar hook class the starry-flow theme scopes its surface/border/text tokens to', () => {
+    const wrapper = mount(StatusBar)
+    expect(wrapper.find('[data-test="status-bar"]').classes()).toContain('status-bar')
+  })
+
+  it('renders an online indicator dot carrying the gold pulse animation class', () => {
+    const store = useConnectionsStore()
+    store.connections.push(conn('a'))
+    store.setStatus('a', 'connected')
+    const wrapper = mount(StatusBar)
+    const dot = wrapper.find('[data-test="status-online-dot"]')
+    expect(dot.exists()).toBe(true)
+    // online-dot 类在星夜流心主题下承担「金色圆点 + 2s pulse(opacity 0.4→1)」。
+    expect(dot.classes()).toContain('online-dot')
+    // 指示点位于「在线 N」计数之前,同处计数 span 内(DOM 包含关系)。
+    expect(wrapper.find('[data-test="status-count"]').element.contains(dot.element)).toBe(true)
+  })
 })

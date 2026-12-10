@@ -11,6 +11,7 @@ import {
   ringMorphKeyframes,
   starLayouts,
   vignetteCss,
+  type SkinKeyframe,
 } from './skinKeyframes'
 
 // —— 工厂（与 spec.ts 同款默认值的最小构造器，供测试装配）——
@@ -101,6 +102,19 @@ describe('blobOrbitKeyframes', () => {
     expect(blobOrbitKeyframes(orbBlob({ orbitPeriod: 0 }), 800, 600)).toBeNull()
     expect(blobOrbitKeyframes(orbBlob({ orbitRadius: { x: 0, y: 0 } }), 800, 600)).toBeNull()
   })
+
+  it('正向公转（direction +1）整体流向向下（CSS y 向下，用户契约）', () => {
+    // 用户契约:流光应「向下」流。orbitPhase=0 起于 +Rx,正向公转的下半程
+    // (θ 0→π)必须 y 递增(CSS y 向下 = 视觉向下),而非向上飘。
+    const kfs = blobOrbitKeyframes(orbBlob({ orbitPhase: 0, orbitDirection: 1 }), 800, 600)!
+    const yOf = (k: SkinKeyframe): number => {
+      const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(String(k.transform))!
+      return Number(m![2])
+    }
+    // 起点之后一小段:正向公转应向下(y 增),不是向上。
+    expect(yOf(kfs[6])).toBeGreaterThan(yOf(kfs[0]))
+    expect(yOf(kfs[12])).toBeGreaterThan(yOf(kfs[6]))
+  })
 })
 
 // —— 呼吸（缩放+摇摆+透明度同周期） ——
@@ -169,7 +183,7 @@ describe('meteorFlightKeyframes', () => {
     expect(kfs[kfs.length - 1].opacity).toBe(0)
   })
 
-  it('位移沿飞行方向前进（角度 -28° → x 增、y 减）', () => {
+  it('位移沿飞行方向前进（角度 -28° → x 增、y 增，向下坠落）', () => {
     const kfs = meteorFlightKeyframes(m, 800, 600)
     const first = kfs.findIndex((k) => k.opacity !== 0)
     const last = kfs.length - 1 - [...kfs].reverse().findIndex((k) => k.opacity !== 0)
@@ -178,7 +192,7 @@ describe('meteorFlightKeyframes', () => {
     const lx = /translate\((-?[\d.]+)px/.exec(String(kfs[last].transform))!
     const ly = /,\s*(-?[\d.]+)px\)/.exec(String(kfs[last].transform))!
     expect(Number(lx[1])).toBeGreaterThan(Number(fx[1]))
-    expect(Number(ly[1])).toBeLessThan(Number(fy[1]))
+    expect(Number(ly[1])).toBeGreaterThan(Number(fy[1])) // 向下坠落
   })
 })
 
