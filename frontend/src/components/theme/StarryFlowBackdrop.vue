@@ -4,76 +4,60 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 /**
  * 「星夜流心」夜空背景层（仅 data-theme=starry-flow 时渲染）。
  *
- * 整幅夜空贯穿整个应用窗口，三个分栏是浮在上面的玻璃板。组成：
- * - .cosmos-gradient：深蓝紫渐变夜空底色；
- * - .starfield：JS onMounted 灌 80 颗 <span class="star">（真实 DOM 子元素，
- *   约 8 颗 twinkle 闪烁）——不用 radial-gradient，M1 WKWebView 可靠渲染；
- * - .meteor-layer：8 条纯 CSS 流星（transform 位移 + opacity，右上 → 左下、
- *   头亮尾暗拖尾、错峰此起彼伏）；
- * - .horizon-glow：底部地平线光晕（radial-gradient + blur，呼吸）。
+ * 整幅夜空贯穿整个应用窗口，三个分栏是浮在上面的半透明玻璃板。组成：
+ * - .cosmos-bg（fixed z-index:0）内：
+ *   - .cosmos-gradient：深蓝紫渐变夜空底色 + 底部地平线光晕（::before）；
+ *   - .starfield：v-for 模板渲染 80 颗 <span class="star">（每颗带 twinkle 动画）；
+ *   - .meteor-layer：8 条纯 CSS 流星（transform 位移 + opacity，右上 → 左下、
+ *     头亮尾暗拖尾、错峰此起彼伏）。
  *
- * 层级：本组件 position:fixed z-index:0 + Teleport 到 body；App 侧 #app 为
- * z-index:1，故整幅夜空始终绘制在卡片/表格之下，不遮挡文字。
+ * ⚠️ WKWebView 兼容关键（实测定位的两条根因）：
+ * 1. 该 WKWebView 构建只绘制「Vue 模板渲染」的元素；JS appendChild 运行时插入的
+ *    子元素不被绘制（无论有无 animation）——故星点必须用 v-for 模板渲染，
+ *    不能用 JS appendChild（流星是模板 div 故可见，即此对照结论）；
+ * 2. 禁止用 radial-gradient(circle Xpx at Xpx Xpx, …) 画星点（WebKit 解析失败）。
+ * 星点、流星都带 CSS animation（twinkle / meteor-fall）。
  *
- * 性能（M1 专项）：流星只动 transform/opacity，加 will-change + translateZ(0)
- * 强制合成层；禁止动 width/height/top/left（不重排）。星点 twinkle 只动
- * opacity/transform。prefers-reduced-motion 时停掉所有动画。
+ * 层级：.cosmos-bg z-index:0 + Teleport 到 body；App 侧 #app 为 z-index:1，
+ * 故整幅夜空（含流星、星点）绘制在卡片/表格之下，不遮挡文字。
+ * 性能：流星只动 transform/opacity；星点 twinkle 只动 opacity/transform，均不重排。
  */
-const starRef = ref<HTMLElement | null>(null)
 
-/** 播种 80 颗星点：近大远小、亮度错落，约 10% 加 twinkle。只设样式不触发布局。 */
-function seedStars(): void {
-  const container = starRef.value
-  if (!container) return
-
-  const frag = document.createDocumentFragment()
-  const COUNT = 80
-
-  for (let i = 0; i < COUNT; i++) {
-    const star = document.createElement('span')
-
-    const left = Math.random() * 100
-    const top = Math.random() * 100
-    const r = Math.random()
-    let size: number
-    let color: string
-    let shadow: string
-    if (r < 0.7) {
-      size = 1
-      color = 'rgba(255,255,255,0.8)'
-      shadow = 'none'
-    } else if (r < 0.9) {
-      size = 1.5
-      color = '#dbe4ff'
-      shadow = 'none'
-    } else {
-      size = 2.5
-      color = '#ffffff'
-      shadow = '0 0 4px rgba(255,255,255,0.8)'
-    }
-
-    const opacity = 0.3 + Math.random() * 0.7
-    const twinkle = Math.random() < 0.1
-    const dur = (3 + Math.random() * 4).toFixed(2)
-    const delay = (Math.random() * 3).toFixed(2)
-
-    star.className = 'star'
-    star.style.cssText = `
-      position: absolute;
-      left: ${left}%;
-      top: ${top}%;
-      width: ${size}px;
-      height: ${size}px;
-      border-radius: 50%;
-      background: ${color};
-      opacity: ${opacity};
-      box-shadow: ${shadow};
-      ${twinkle ? `animation: twinkle ${dur}s ease-in-out ${delay}s infinite;` : ''}
-    `
-    frag.appendChild(star)
+/** 生成 80 颗星点的样式（近大远小、亮度错落，每颗带 twinkle 动画，错开防同步）。 */
+const stars = Array.from({ length: 80 }, () => {
+  const left = Math.random() * 100
+  const top = Math.random() * 100
+  const r = Math.random()
+  let size: number
+  let background: string
+  let boxShadow: string
+  if (r < 0.7) {
+    size = 1
+    background = 'rgba(255,255,255,0.8)'
+    boxShadow = 'none'
+  } else if (r < 0.9) {
+    size = 1.5
+    background = '#dbe4ff'
+    boxShadow = 'none'
+  } else {
+    size = 2.5
+    background = '#ffffff'
+    boxShadow = '0 0 4px rgba(255,255,255,0.8)'
   }
-  container.appendChild(frag)
-}
+  const opacity = 0.3 + Math.random() * 0.7
+  const dur = (3 + Math.random() * 4).toFixed(2)
+  const delay = (Math.random() * 3).toFixed(2)
+  return {
+    left: `${left}%`,
+    top: `${top}%`,
+    width: `${size}px`,
+    height: `${size}px`,
+    background,
+    opacity: String(opacity),
+    boxShadow,
+    animation: `twinkle ${dur}s ease-in-out ${delay}s infinite`,
+  }
+})
 
 const reduced = ref(false)
 let mq: MediaQueryList | null = null
@@ -82,7 +66,6 @@ function onReduceChange(e: MediaQueryListEvent): void {
 }
 
 onMounted(() => {
-  seedStars()
   const q = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
   if (q) {
     reduced.value = q.matches
@@ -96,11 +79,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- Teleport 到 body：整幅夜空 fixed 铺满，z-index:0 垫在 #app(z-index:1) 之下。 -->
+  <!-- 星空背景：fixed 挂视口，贯穿整窗。星点用 v-for 模板渲染（WKWebView 只绘制模板元素）。 -->
   <Teleport to="body">
     <div class="cosmos-bg" data-test="starry-backdrop" aria-hidden="true">
       <div class="cosmos-gradient"></div>
-      <div ref="starRef" class="starfield"></div>
+      <div class="starfield">
+        <span
+          v-for="(s, i) in stars"
+          :key="i"
+          class="star"
+          :style="s"
+        ></span>
+      </div>
       <div class="meteor-layer">
         <div class="meteor"></div>
         <div class="meteor"></div>
@@ -111,7 +101,6 @@ onBeforeUnmount(() => {
         <div class="meteor"></div>
         <div class="meteor"></div>
       </div>
-      <div class="horizon-glow"></div>
     </div>
   </Teleport>
 </template>
@@ -139,11 +128,15 @@ onBeforeUnmount(() => {
   );
 }
 
-/* ── 星点：JS 灌 80 颗 <span class="star"> 进此容器 ── */
+/* ── 星点：v-for 模板渲染 80 颗 <span class="star">，每颗带 twinkle 动画 ── */
 .starfield {
   position: absolute;
   inset: 0;
   overflow: hidden;
+}
+.star {
+  position: absolute;
+  border-radius: 50%;
 }
 @keyframes twinkle {
   0%,
@@ -157,7 +150,7 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ── 流星层：8 条纯 CSS 流星 ── */
+/* ── 流星层：8 条纯 CSS 流星（右上 → 左下）── */
 .meteor-layer {
   position: absolute;
   inset: 0;
@@ -213,17 +206,18 @@ onBeforeUnmount(() => {
 .meteor:nth-child(7) { top: 40%; left: 78%; width: 150px; height: 2px; animation-duration: 6s; animation-delay: 5.5s; }
 .meteor:nth-child(8) { top: 20%; left: 100%; width: 130px; height: 2px; animation-duration: 7.5s; animation-delay: 3.8s; }
 
-/* ── 地平线光晕：贯穿整窗底部，呼吸 ── */
-.horizon-glow {
+/* ── 地平线光晕：贯穿整窗底部，ellipse 收拢成光源，呼吸 ── */
+.cosmos-gradient::before {
+  content: '';
   position: absolute;
   left: 50%;
-  bottom: -200px;
+  bottom: -180px;
   transform: translateX(-50%);
   width: 100vw;
   max-width: 1600px;
-  height: 400px;
+  height: 380px;
   background: radial-gradient(
-    ellipse 45% 60% at 50% 100%,
+    ellipse 42% 58% at 50% 100%,
     rgb(170 190 255 / 0.45) 0%,
     rgb(150 170 255 / 0.25) 30%,
     rgb(130 150 255 / 0.1) 55%,
@@ -244,7 +238,7 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .meteor,
-  .horizon-glow,
+  .cosmos-gradient::before,
   .star {
     animation: none !important;
   }
