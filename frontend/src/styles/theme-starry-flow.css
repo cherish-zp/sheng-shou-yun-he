@@ -97,6 +97,17 @@
 
   /* 滚动条 */
   --ui-scrollbar-thumb: var(--border-strong);
+
+  /* —— 控件令牌换装（ui-tokens 的 --ui-control-* 系列不随语义令牌联动）——
+     浅色默认白底/深字：default/outline 按钮白底刺眼、ghost 按钮（如消息浏览
+     「跳转」）深字叠深蓝星空不可读。统一换深蓝玻璃底 + 亮字 + 星空蓝描边。 */
+  --ui-control-bg: rgb(30 38 78 / 0.55);
+  --ui-control-border: rgb(255 255 255 / 0.14);
+  --ui-control-border-hover: var(--accent);
+  --ui-control-text: var(--text-primary);
+  --ui-control-text-muted: var(--text-tertiary);
+  --ui-option-hover-bg: rgb(148 163 184 / 0.14);
+  --ui-primary-soft: rgb(124 156 255 / 0.22);
 }
 
 /*

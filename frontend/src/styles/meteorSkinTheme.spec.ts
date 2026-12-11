@@ -33,6 +33,16 @@ describe('meteor 皮肤星夜换装契约', () => {
     expect(css).toContain('--popover: var(--bg-elevated)')
   })
 
+  it('控件令牌换装契约：--ui-control-* 不随语义令牌联动，星夜下必须深蓝玻璃底+亮字（否则 default/outline 按钮白底刺眼、ghost 按钮深字叠深底不可读）', () => {
+    const css = read(THEME)
+    expect(css).toContain('--ui-control-bg: rgb(30 38 78 / 0.55)')
+    expect(css).toContain('--ui-control-border: rgb(255 255 255 / 0.14)')
+    expect(css).toContain('--ui-control-text: var(--text-primary)')
+    expect(css).toContain('--ui-control-text-muted: var(--text-tertiary)')
+    // 浅色默认白底不得残留于星夜令牌块。
+    expect(css).not.toContain('--ui-control-bg: #ffffff')
+  })
+
   it('玻璃降密契约：--glass-blur 为 blur(12px)——24px 模糊核对点状星物理抹除，星夜体系内所有玻璃统一降密', () => {
     const css = read(THEME)
     expect(css).toMatch(/--glass-blur:\s*blur\(12px\)/)
