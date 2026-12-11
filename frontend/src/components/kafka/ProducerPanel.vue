@@ -222,8 +222,8 @@ function close(): void {
   <!-- <Transition> 落在根 v-if 上:遮罩即时出现,面板用后代选择器做淡入 +
        scale(.96→1) + 上浮,240ms;避免嵌套 Transition 触发 appear(初始挂载不走 enter)。 -->
   <Transition name="dialog">
-  <div v-if="show" class="fixed inset-0 z-[900] flex items-center justify-center bg-black/50" data-test="producer-panel" @click.self="close">
-    <div class="dialog-panel flex max-h-[88vh] w-[720px] max-w-[92vw] flex-col overflow-auto rounded-lg border border-glass-border bg-background/80 text-foreground shadow-glass backdrop-blur-xl backdrop-saturate-150" data-test="producer-dialog">
+  <div v-if="show" class="fixed inset-0 z-[900] flex items-center justify-center bg-black/50 backdrop-blur-[2px]" data-test="producer-panel" @click.self="close">
+    <div class="dialog-panel flex max-h-[88vh] w-[720px] max-w-[92vw] flex-col overflow-auto rounded-lg border border-glass-border bg-popover text-foreground shadow-glass backdrop-blur-xl backdrop-saturate-150" data-test="producer-dialog">
       <div class="flex items-center justify-between border-b border-border px-4 py-3">
         <span class="text-[15px] font-semibold">生产消息</span>
         <Button variant="ghost" size="sm" class="h-7 w-7 p-0 text-muted-foreground" type="button" data-test="modal-close" @click="close">✕</Button>
@@ -327,7 +327,7 @@ function close(): void {
       </div>
       <div class="flex justify-end gap-2 border-t border-border px-4 py-3">
         <Button variant="ghost" size="sm" type="button" @click="close">取消</Button>
-        <Button variant="default" size="sm" type="button" data-test="btn-produce" :disabled="producing || (valueInvalid && !importedMessages)" @click="produce">
+        <Button variant="default" size="sm" type="button" class="night-action" data-test="btn-produce" :disabled="producing || (valueInvalid && !importedMessages)" @click="produce">
           <Send />
           {{ producing ? '发送中…' : '发送' }}
         </Button>

@@ -41,4 +41,32 @@ describe('useSkinBootstrap', () => {
     expect(store.currentSkin).toBe('calm')
     expect(store.isRandom).toBe(false)
   })
+
+  // --- data-skin DOM 同步(第六轮「星夜流心」视觉) ------------------------------
+  // 生效皮肤写到 documentElement 的 data-skin 属性:主题 CSS 的流星视觉作用域
+  // 从 [data-theme="starry-flow"] 扩展到 [data-skin="meteor"],换肤即时切换。
+  it('启动即把生效皮肤写到根元素 data-skin 属性', () => {
+    localStorage.setItem('skinPreference', JSON.stringify({ selection: 'meteor', randomPool: [] }))
+    const store = useSkinStore()
+    useSkinBootstrap()
+    expect(document.documentElement.getAttribute('data-skin')).toBe('meteor')
+  })
+
+  it('换肤后 data-skin 跟随更新', async () => {
+    localStorage.setItem('skinPreference', JSON.stringify({ selection: 'calm', randomPool: [] }))
+    const store = useSkinStore()
+    useSkinBootstrap()
+    expect(document.documentElement.getAttribute('data-skin')).toBe('calm')
+    store.select('meteor')
+    await Promise.resolve()
+    expect(document.documentElement.getAttribute('data-skin')).toBe('meteor')
+  })
+
+  it('未知皮肤 id 不落 data-skin(安全兜底)', () => {
+    localStorage.setItem('skinPreference', JSON.stringify({ selection: 'no-such', randomPool: [] }))
+    const store = useSkinStore()
+    useSkinBootstrap()
+    // resolveSkinId 对未知 id 回退默认(aurora),落库的是回退后的生效值。
+    expect(document.documentElement.getAttribute('data-skin')).toBe('aurora')
+  })
 })

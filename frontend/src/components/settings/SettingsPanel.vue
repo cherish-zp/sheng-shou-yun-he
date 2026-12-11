@@ -245,8 +245,8 @@ async function checkForUpdate(): Promise<void> {
 
 <template>
   <!-- 项目规范:遮罩点击不关闭,仅右上角 ✕ 关闭。 -->
-  <div v-if="show" class="fixed inset-0 z-[900] flex items-center justify-center bg-black/50" data-test="settings-panel">
-    <div class="flex h-[500px] w-[680px] max-h-[90vh] max-w-[94vw] flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-lg">
+  <div v-if="show" class="fixed inset-0 z-[900] flex items-center justify-center bg-black/50 backdrop-blur-[2px]" data-test="settings-panel">
+    <div class="flex h-[500px] w-[680px] max-h-[90vh] max-w-[94vw] flex-col overflow-hidden rounded-lg border border-border bg-popover text-foreground shadow-lg">
       <div class="flex items-center justify-between border-b border-border px-[18px] py-4">
         <span class="text-[15px] font-semibold">设置</span>
         <Button variant="ghost" size="sm" class="h-6 w-6 p-0 text-muted-foreground" data-test="modal-close" @click="close">✕</Button>
@@ -363,7 +363,7 @@ async function checkForUpdate(): Promise<void> {
                     <component :is="SKIN_ICONS[id]" class="size-5" />
                   </span>
                 </div>
-                <div class="bg-background/60 px-2 py-1.5 text-center text-xs text-foreground">{{ SKIN_LABELS[id] }}</div>
+                <div class="bg-popover/60 px-2 py-1.5 text-center text-xs text-foreground">{{ SKIN_LABELS[id] }}</div>
                 <!-- 随机模式 ✓ 角标:在池内 = success 不透明;不在池 = 0.35 透明
                      次级色。点击增删随机池,stopPropagation 防触发卡片选择。 -->
                 <span

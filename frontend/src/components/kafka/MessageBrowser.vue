@@ -579,11 +579,11 @@ onMounted(runQuery)
 }
 
 /* —— starry-flow 暗色主题精修(星夜流心):只消费主题令牌/既定 rgba 配方,
-   作用域 [data-theme="starry-flow"] 保证其他主题走上面的基础规则。 —— */
+   作用域 :is([data-theme="starry-flow"], [data-skin="meteor"]) 保证其他主题走上面的基础规则。 —— */
 
 /* 表头:把 inline var 钩子 --msg-head-bg 赋值为更实的深蓝面层,吸顶时下方内容
    不透字;叠加 backdrop blur 让夜空柔化透出。th 非 fixed 弹层祖先,可安全加 blur。 */
-[data-theme="starry-flow"] .msg-table thead th {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .msg-table thead th {
   --msg-head-bg: rgb(20 26 58 / 0.75);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -592,18 +592,18 @@ onMounted(runQuery)
 /* 行 hover:改带蓝调的面层(比纯白更融入星空),过渡走 120ms(--ui-dur-fast)+ --ease。
    行底色由 inline :style(rowStyle)下发,!important 仅用于让 hover 态能越过 inline
    background 生效;target 行保持金色指示条语义,不参与蓝调 hover。 */
-[data-theme="starry-flow"] .browse-row:not(.row-target):hover {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .browse-row:not(.row-target):hover {
   background: rgb(124 156 255 / 0.08) !important;
   transition: background-color var(--ui-dur-fast) var(--ease) !important;
 }
 
 /* 斑马纹:偶数行叠极淡白底。 */
-[data-theme="starry-flow"] .browse-row.row-even {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .browse-row.row-even {
   background: rgb(255 255 255 / 0.03) !important;
 }
 
 /* 表格容器:圆角玻璃卡片 + 玻璃边框 + 静息阴影,与星空卡片体系一致。 */
-[data-theme="starry-flow"] .msg-table-wrap {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .msg-table-wrap {
   border-radius: var(--ui-radius-card);
   border: 1px solid rgb(255 255 255 / 0.1);
   box-shadow: var(--ui-shadow-rest);

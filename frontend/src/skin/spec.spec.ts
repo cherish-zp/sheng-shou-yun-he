@@ -149,19 +149,19 @@ describe('皮肤背景规格（1:1 移植捕影 SkinBackdropPlan）', () => {
     }
   })
 
-  it('流星：6 条错峰流星、方向 -22°、飞行窗口有序且负相位不超过周期', () => {
-    // 捕影 test_meteor_sixStreaksOfficialDistribution。
+  it('流星：8 条错峰流星、方向 -35°（右上→左下）、飞行窗口有序且负相位不超过周期', () => {
+    // 捕影 test_meteor_sixStreaksOfficialDistribution + 第六轮「星夜流心」8 条重做。
     const decoration = SKIN_SPECS.meteor.decoration
     expect(decoration.kind).toBe('meteors')
     if (decoration.kind !== 'meteors') return
     const streaks = decoration.streaks
-    expect(streaks.length).toBe(6)
+    expect(streaks.length).toBe(8)
     for (const streak of streaks) {
-      expect(streak.angleDegrees, '官方飞行角度').toBe(-22)
+      expect(streak.angleDegrees, '官方飞行角度（右上→左下）').toBe(-35)
       expect(streak.flightStart < streak.flightEnd, '飞行窗口必须有序').toBe(true)
       expect(streak.delay, '负相位不得超过周期').toBeLessThanOrEqual(streak.cycle)
     }
-    expect(new Set(streaks.map((s) => s.cycle)).size, '错峰：时长不完全相同（官方 8.7-14.3s）').toBeGreaterThan(1)
+    expect(new Set(streaks.map((s) => s.cycle)).size, '错峰：时长不完全相同（官方 4.5-8s）').toBeGreaterThan(1)
   })
 
   it('星尘：闪烁星场 20 颗、带辉光、穿越语义（≥1.2 画布、25-120s 分层）', () => {

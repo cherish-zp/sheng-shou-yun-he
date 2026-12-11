@@ -36,7 +36,7 @@ function onConfirm(): void {
          Transition 触发 appear(初始挂载不走 enter)。 -->
     <Transition name="dialog">
       <div v-if="show" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-[2px]" data-test="confirm-dialog" @click.self="close">
-        <div class="dialog-panel flex w-[380px] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-lg border border-glass-border bg-background/80 text-foreground shadow-glass backdrop-blur-xl backdrop-saturate-150">
+        <div class="dialog-panel flex w-[380px] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-lg border border-glass-border bg-popover text-foreground shadow-glass backdrop-blur-xl backdrop-saturate-150">
           <div class="flex items-center justify-between border-b border-border px-[18px] py-3.5">
             <span class="text-sm font-semibold">确认操作</span>
             <button class="rounded-md p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" type="button" data-test="confirm-dialog-close" @click="close">✕</button>

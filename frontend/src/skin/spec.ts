@@ -121,12 +121,60 @@ export interface SkinStarField {
   sizeRange: [number, number]
 }
 
+/**
+ * 夜空星幕档位（流星皮肤第六轮「星夜流心」视觉）：微/中/亮三星等分层——
+ * 大小与亮度强相关（大星亮、小星暗），闪烁概率随时长分层（微星少闪慢闪、
+ * 亮星多闪快闪），动画为纯 CSS keyframes（twinkle/twinkleSoft）。
+ */
+export interface SkinNightTier {
+  /** 档位星数。 */
+  count: number
+  /** 尺寸区间（px）。 */
+  sizeRange: [number, number]
+  /** 基础透明度区间（大星亮、小星暗）。 */
+  opacityRange: [number, number]
+  /** 辉光：none 无 / soft 微弱 / glow 明显（box-shadow 画法）。 */
+  glow: 'none' | 'soft' | 'glow'
+  /** 闪烁概率（0...1，确定性散布按比例取样）。 */
+  twinkleChance: number
+  /** 闪烁动画名（亮星带缩放，其余仅透明度）。 */
+  twinkleKind: 'twinkle' | 'twinkleSoft'
+  /** 闪烁时长区间（秒）。 */
+  twinkleRange: [number, number]
+}
+
+/**
+ * 夜空星幕（流星皮肤的满天星）：三档星等 + 银河带聚集 + 色温池。
+ * 由 nightSkyLayouts 确定性生成（黄金比例低差异序列，同参必同出）。
+ */
+export interface SkinNightSky {
+  tiers: { micro: SkinNightTier; mid: SkinNightTier; bright: SkinNightTier }
+  /** 银河带：带内星占比、中心线 top% = a + b×left%（左上→右下斜带）、散布半宽（%）。 */
+  band: { ratio: number; center: [number, number]; spread: number }
+  /** 色温池（重复项表达权重：白多、蓝/暖/紫少），确定性取样。 */
+  palette: string[]
+}
+
 /** 装饰层（Swift SkinDecoration :177-184 的 TS 判别联合等价）。 */
 export type SkinDecoration =
   | { kind: 'none' }
   | { kind: 'grid'; lineColor: SkinColor; spacing: number; scrollPeriod: number }
   | { kind: 'stars'; field: SkinStarField }
-  | { kind: 'meteors'; streaks: SkinMeteorStreak[] }
+  /**
+   * 流星装饰可携带星幕背景：流星皮肤是夜空主题，需流星与满天星并存——
+   * 判别联合是单选，星幕经可选 nightSky 附着在 meteors 分支上
+   * （SkinNightSky：三档星等 + 银河带 + 色温池，纯 CSS 闪烁）。
+   * cssAnimation: true 时流星改走纯 CSS keyframes（meteor-fall，WKWebView
+   * 实测可见的画法）而非 WAAPI——仅流星皮肤使用，prismaticFlow 保持 WAAPI。
+   * horizonGlow: true 时渲染贯穿整窗底部的地平线光晕（径向 + blur + 呼吸）。
+   */
+  | {
+      kind: 'meteors'
+      streaks: SkinMeteorStreak[]
+      nightSky?: SkinNightSky | null
+      cssAnimation?: boolean
+      horizonGlow?: boolean
+    }
 
 /** 底渐变轴向（Swift SkinGradientAxis）。diagonal 左下→右上；vertical 下→上。 */
 export type SkinGradientAxis = 'diagonal' | 'vertical'
@@ -754,14 +802,39 @@ export const SKIN_SPECS: Record<string, SkinBackdropSpec> = {
     ],
     decoration: {
       kind: 'meteors',
+      // 8 条错峰流星（第六轮：右上→左下 -35°，纯 CSS keyframes 渲染）——
+      // 起点分布在右上半区（top 5%~40%、left 50%~100%），时长 4.5~8s、
+      // 延迟 0~5.5s 各不相同，此起彼伏。地平线光晕贯穿整窗底部（呼吸）。
+      cssAnimation: true,
+      horizonGlow: true,
       streaks: [
-        meteor({ startX: 0.82, startY: 0.86, length: 0.12, angleDegrees: -22, cycle: 8.7, delay: 4.2 }),
-        meteor({ startX: 0.94, startY: 0.62, length: 0.1, angleDegrees: -22, cycle: 10.9, delay: 2.4 }),
-        meteor({ startX: 0.54, startY: 0.9, length: 0.13, angleDegrees: -22, cycle: 13.1, delay: 9.2 }),
-        meteor({ startX: 0.72, startY: 0.32, length: 0.1, angleDegrees: -22, cycle: 9.7, delay: 6.8 }),
-        meteor({ startX: 0.4, startY: 0.74, length: 0.11, angleDegrees: -22, cycle: 14.3, delay: 4.1 }),
-        meteor({ startX: 0.92, startY: 0.42, length: 0.1, angleDegrees: -22, cycle: 11.9, delay: 8.6 }),
+        meteor({ startX: 0.85, startY: 0.95, length: 0.13, angleDegrees: -35, cycle: 5, delay: 0 }),
+        meteor({ startX: 0.7, startY: 0.85, length: 0.1, angleDegrees: -35, cycle: 6.5, delay: 1.8 }),
+        meteor({ startX: 0.95, startY: 0.92, length: 0.15, angleDegrees: -35, cycle: 4.5, delay: 3.2 }),
+        meteor({ startX: 0.6, startY: 0.75, length: 0.08, angleDegrees: -35, cycle: 7, delay: 0.8 }),
+        meteor({ startX: 0.9, startY: 0.65, length: 0.12, angleDegrees: -35, cycle: 5.5, delay: 4.5 }),
+        meteor({ startX: 0.5, startY: 0.88, length: 0.09, angleDegrees: -35, cycle: 8, delay: 2.5 }),
+        meteor({ startX: 0.78, startY: 0.6, length: 0.12, angleDegrees: -35, cycle: 6, delay: 5.5 }),
+        meteor({ startX: 1.0, startY: 0.8, length: 0.11, angleDegrees: -35, cycle: 7.5, delay: 3.8 }),
       ],
+      // 满天星（第八轮加量）：100 颗三档星等（微 66/中 24/亮 10，
+      // 大星亮小星暗）+ 银河带聚集（40% 星沿左上→右下斜带散布）+ 色温池
+      // （白为主、冷蓝/暖白/淡紫少量）+ ~30% 星 CSS 闪烁（亮星多闪快闪）。
+      nightSky: {
+        tiers: {
+          micro: { count: 66, sizeRange: [1, 1], opacityRange: [0.25, 0.5], glow: 'none', twinkleChance: 0.1, twinkleKind: 'twinkleSoft', twinkleRange: [5, 9] },
+          mid: { count: 24, sizeRange: [1.5, 1.5], opacityRange: [0.5, 0.8], glow: 'soft', twinkleChance: 0.3, twinkleKind: 'twinkleSoft', twinkleRange: [3, 6] },
+          bright: { count: 10, sizeRange: [2, 2.5], opacityRange: [0.85, 1], glow: 'glow', twinkleChance: 0.6, twinkleKind: 'twinkle', twinkleRange: [2, 4] },
+        },
+        band: { ratio: 0.4, center: [15, 55], spread: 18 },
+        palette: [
+          '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff',
+          '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff',
+          '#dbe4ff', '#dbe4ff', '#dbe4ff',
+          '#fff4e0', '#fff4e0',
+          '#e8dcff',
+        ],
+      },
     },
     baseAxis: 'vertical', // 下（地平线亮）→ 上（天顶深）
   }),

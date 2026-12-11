@@ -520,7 +520,7 @@ function nextPage(): void {
   <div class="flex h-full flex-col text-foreground" data-test="sql-console">
     <div class="flex min-h-0 flex-1 flex-col" data-test="editor-area">
       <div class="sql-toolbar flex flex-none items-center gap-2.5 border-b border-border px-4 py-2.5" data-test="sql-toolbar">
-        <Button size="sm" data-test="btn-run" :disabled="running" @click="runAll">
+        <Button size="sm" class="night-action" data-test="btn-run" :disabled="running" @click="runAll">
           <Loader2 v-if="running" class="animate-spin" />
           {{ running ? '执行中…' : '运行全部' }}
         </Button>

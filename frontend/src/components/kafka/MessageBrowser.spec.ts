@@ -20,7 +20,8 @@ function messageBrowserStyleBlock(): string {
 /** 取出 starry-flow 作用域下某选择器对应的完整规则块(含声明,支持多行)。 */
 function starryFlowRule(selector: string): string {
   const block = messageBrowserStyleBlock()
-  const at = block.indexOf(`[data-theme="starry-flow"] ${selector}`)
+  // 第八轮:星夜精修作用域扩展为 :is([data-theme="starry-flow"], [data-skin="meteor"])。
+  const at = block.indexOf(`:is([data-theme="starry-flow"], [data-skin="meteor"]) ${selector}`)
   if (at === -1) return ''
   const start = block.indexOf('{', at)
   const end = block.indexOf('}', start)

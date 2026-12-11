@@ -2206,7 +2206,7 @@ function exportTopics(conn: Connection): void {
          backdrop-filter 会把 position:fixed 限制在侧栏盒内)。 -->
     <Teleport to="body">
       <div v-if="esSettingsMeta" class="es-settings-backdrop fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-[2px]" data-test="es-settings-dialog" @click.self="esSettingsMeta = null">
-        <div class="es-settings-modal flex w-80 max-w-[calc(100vw-48px)] flex-col gap-2.5 rounded-xl border border-border bg-background p-4 shadow-lg">
+        <div class="es-settings-modal flex w-80 max-w-[calc(100vw-48px)] flex-col gap-2.5 rounded-xl border border-border bg-popover p-4 shadow-lg">
           <div class="es-settings-title text-sm font-semibold">修改索引设置</div>
           <div class="es-settings-index truncate text-xs text-muted-foreground" :title="esSettingsMeta.index">{{ esSettingsMeta.index }}</div>
           <Label class="create-field flex-col items-start gap-1 text-xs font-normal text-muted-foreground">
@@ -2337,25 +2337,25 @@ function exportTopics(conn: Connection): void {
 
 /* starry-flow 暗色主题:主强调色是暖金(--accent-gold),故选中指示条改金色,
    数字徽标(Topic 行 retained 计数)改星空冷色(--accent-blue-dim 底 / --accent-blue 文字)。
-   只消费主题令牌、不写死色值;作用域 [data-theme="starry-flow"] 保证其他主题走上面的
+   只消费主题令牌、不写死色值;作用域 :is([data-theme="starry-flow"], [data-skin="meteor"]) 保证其他主题走上面的
    --ui-primary 原样,宽度过渡(0→3px)与定位不变。 */
-[data-theme="starry-flow"] .tree-indicator.on { background: var(--accent-gold); }
-[data-theme="starry-flow"] .leaf-count { background: var(--accent-blue-dim); color: var(--accent-blue); }
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .tree-indicator.on { background: var(--accent-gold); }
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .leaf-count { background: var(--accent-blue-dim); color: var(--accent-blue); }
 
-/* 星夜流心细节打磨:
+/* 星夜流心细节打磨(星夜流心主题或流星皮肤):
    - Topic 行 hover 轻微左移(translateX(2px)),只动 transform 不重排;
    - 当前浏览 Topic 的左侧选中竖条改亮蓝渐变 + 蓝色辉光(原为暖金),
      让「正在浏览哪个 topic」在星空冷色调下更醒目。
-   作用域 [data-theme="starry-flow"],其余主题保持原样。 */
-[data-theme="starry-flow"] .leaf.group[data-test="topic-node"] {
+   作用域 :is(:is([data-theme="starry-flow"], [data-skin="meteor"]), [data-skin="meteor"]),其余主题保持原样。 */
+:is(:is([data-theme="starry-flow"], [data-skin="meteor"]), [data-skin="meteor"]) .leaf.group[data-test="topic-node"] {
   transition:
     background-color var(--dur-fast, 150ms) var(--ease, ease),
     transform 180ms ease;
 }
-[data-theme="starry-flow"] .leaf.group[data-test="topic-node"]:hover {
+:is(:is([data-theme="starry-flow"], [data-skin="meteor"]), [data-skin="meteor"]) .leaf.group[data-test="topic-node"]:hover {
   transform: translateX(2px);
 }
-[data-theme="starry-flow"] .tree-indicator.on {
+:is(:is([data-theme="starry-flow"], [data-skin="meteor"]), [data-skin="meteor"]) .tree-indicator.on {
   background: linear-gradient(to bottom, #7c9cff, #5b7cff);
   box-shadow: 0 0 8px rgb(124 156 255 / 0.6);
 }

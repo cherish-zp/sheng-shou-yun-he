@@ -169,18 +169,19 @@ function onDelete(): void {
    - 文件项 hover:背景/文字色平滑过渡走 --dur-fast + --ease。
    - 选中项左侧金色指示条:.file-item 常驻一根 0 宽伪元素,选中(.file-item--active)
      时宽度过渡到 3px,得到「生长」动效。 */
-[data-theme="starry-flow"] .files-panel {
-  background: var(--bg-surface);
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .files-panel {
+  /* 第九轮:右栏与中间区同观感——内层面板透明(星空直透,与 .files-sidebar 透明化配套)。 */
+  background: transparent;
 }
 
-[data-theme="starry-flow"] .file-item {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .file-item {
   position: relative;
   transition:
     background-color var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
 }
 
-[data-theme="starry-flow"] .file-item::before {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .file-item::before {
   content: "";
   position: absolute;
   left: 0;
@@ -193,16 +194,16 @@ function onDelete(): void {
   transition: width var(--dur-fast) var(--ease);
 }
 
-[data-theme="starry-flow"] .file-item--active::before {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .file-item--active::before {
   width: 3px;
 }
 
-[data-theme="starry-flow"] .file-item--active {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .file-item--active {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-:global([data-theme="starry-flow"] .files-sidebar) {
+:global(:is([data-theme="starry-flow"], [data-skin="meteor"]) .files-sidebar) {
   border-left-color: var(--border-subtle);
 }
 </style>

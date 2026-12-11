@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SkinBackdropSpec, SkinBlob, SkinColor, SkinMeteorStreak, SkinRing, SkinStarField } from '@/skin/spec'
+import type { SkinBackdropSpec, SkinBlob, SkinColor, SkinMeteorStreak, SkinNightSky, SkinRing, SkinStarField } from '@/skin/spec'
 import {
   baseGradientCss,
   blobBreathKeyframes,
@@ -7,6 +7,7 @@ import {
   colorToCss,
   fieldMaskCss,
   meteorFlightKeyframes,
+  nightSkyLayouts,
   paletteCycleKeyframes,
   ringMorphKeyframes,
   starLayouts,
@@ -224,6 +225,129 @@ describe('starLayouts', () => {
       expect(s.durationMs).toBeGreaterThanOrEqual(30_000)
       expect(s.durationMs).toBeLessThanOrEqual(85_000)
     }
+  })
+})
+
+// —— 夜空星幕（流星皮肤第六轮：90 颗三档星等 + 银河带 + 色温池 + CSS 闪烁）——
+
+describe('nightSkyLayouts', () => {
+  const SKY: SkinNightSky = {
+    tiers: {
+      micro: { count: 60, sizeRange: [1, 1], opacityRange: [0.25, 0.5], glow: 'none', twinkleChance: 0.1, twinkleKind: 'twinkleSoft', twinkleRange: [5, 9] },
+      mid: { count: 22, sizeRange: [1.5, 1.5], opacityRange: [0.5, 0.8], glow: 'soft', twinkleChance: 0.3, twinkleKind: 'twinkleSoft', twinkleRange: [3, 6] },
+      bright: { count: 8, sizeRange: [2, 2.5], opacityRange: [0.85, 1], glow: 'glow', twinkleChance: 0.6, twinkleKind: 'twinkle', twinkleRange: [2, 4] },
+    },
+    band: { ratio: 0.4, center: [15, 55], spread: 18 },
+    // 色温池：重复项表达权重（白 14/20、冷蓝 3/20、暖白 2/20、淡紫 1/20）。
+    palette: [
+      '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff',
+      '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff',
+      '#dbe4ff', '#dbe4ff', '#dbe4ff',
+      '#fff4e0', '#fff4e0',
+      '#e8dcff',
+    ],
+  }
+  const stars = nightSkyLayouts(SKY)
+
+  it('数量 = 三档之和（60 微 + 22 中 + 8 亮 = 90）', () => {
+    expect(stars).toHaveLength(90)
+  })
+
+  it('确定性：同一 sky 两次生成完全一致', () => {
+    expect(nightSkyLayouts(SKY)).toEqual(nightSkyLayouts(SKY))
+  })
+
+  it('三档星等：微星 1px 暗、中星 1.5px 中亮带微光晕、亮星 2~2.5px 最亮带明显光晕', () => {
+    const micro = stars.slice(0, 60)
+    const mid = stars.slice(60, 82)
+    const bright = stars.slice(82)
+    for (const s of micro) {
+      expect(s.sizePx).toBe(1)
+      expect(s.opacity).toBeGreaterThanOrEqual(0.25)
+      expect(s.opacity).toBeLessThanOrEqual(0.5)
+      expect(s.boxShadow).toBe('none')
+    }
+    for (const s of mid) {
+      expect(s.sizePx).toBe(1.5)
+      expect(s.opacity).toBeGreaterThanOrEqual(0.5)
+      expect(s.opacity).toBeLessThanOrEqual(0.8)
+      expect(s.boxShadow).toContain('rgba')
+    }
+    for (const s of bright) {
+      expect(s.sizePx).toBeGreaterThanOrEqual(2)
+      expect(s.sizePx).toBeLessThanOrEqual(2.5)
+      expect(s.opacity).toBeGreaterThanOrEqual(0.85)
+      expect(s.opacity).toBeLessThanOrEqual(1)
+      expect(s.boxShadow).toContain(',')
+      expect(s.boxShadow).toContain('rgba')
+    }
+  })
+
+  it('亮星光晕为面状辉光（0 0 6px + 0 0 16px 双层）：点状星经 backdrop-blur 后 2D 高斯能量扩散（~100 倍面积、峰值剩 1-2%）会被毛玻璃完全抹除；光晕扩到 16px 视觉实体后透过 12px blur 仍成柔光斑（第八轮栏玻璃透星根因修复）', () => {
+    const bright = stars.slice(82)
+    for (const s of bright) {
+      expect(s.boxShadow).toContain('0 0 6px')
+      expect(s.boxShadow).toContain('0 0 16px')
+    }
+  })
+
+  it('位置域：left/top 均在 0~100%', () => {
+    for (const s of stars) {
+      expect(s.leftPct).toBeGreaterThanOrEqual(0)
+      expect(s.leftPct).toBeLessThanOrEqual(100)
+      expect(s.topPct).toBeGreaterThanOrEqual(0)
+      expect(s.topPct).toBeLessThanOrEqual(100)
+    }
+  })
+
+  it('银河带聚集：带内（|top - (15 + 0.55×left)| ≤ 18）星数显著高于均匀基线', () => {
+    const inBand = stars.filter((s) => Math.abs(s.topPct - (15 + 0.55 * s.leftPct)) <= 18).length
+    // 均匀撒点时带区域（约 40% 面积）期望 ≈ 36 颗；银河带 40% 星强制入带
+    // 后应 ≥ 45 颗，目测可见带状聚集感。
+    expect(inBand).toBeGreaterThanOrEqual(45)
+  })
+
+  it('闪烁比例按档位：微星 10%、中星 30%、亮星 60%（总计约 17 颗）', () => {
+    const twinkleCount = (arr: typeof stars): number => arr.filter((s) => s.animation !== 'none').length
+    expect(twinkleCount(stars.slice(0, 60))).toBeLessThanOrEqual(60 * 0.1 + 1)
+    expect(twinkleCount(stars.slice(60, 82))).toBeGreaterThanOrEqual(22 * 0.3 - 1)
+    expect(twinkleCount(stars.slice(82))).toBeGreaterThanOrEqual(8 * 0.6 - 1)
+    expect(twinkleCount(stars)).toBeGreaterThanOrEqual(15)
+    expect(twinkleCount(stars)).toBeLessThanOrEqual(20)
+  })
+
+  it('闪烁动画：亮星用 twinkle（缩放）、微/中星用 twinkleSoft，时长在档位区间', () => {
+    const twinkling = stars.filter((s) => s.animation !== 'none')
+    for (const s of twinkling) {
+      const m = /^(twinkle|twinkleSoft) ([\d.]+)s ease-in-out ([\d.]+)s infinite$/.exec(s.animation)
+      expect(m, `动画格式不合法：${s.animation}`).not.toBeNull()
+      const dur = Number(m![2])
+      if (s.sizePx >= 2) {
+        expect(m![1]).toBe('twinkle')
+        expect(dur).toBeGreaterThanOrEqual(2)
+        expect(dur).toBeLessThanOrEqual(4)
+      } else if (s.sizePx === 1.5) {
+        expect(m![1]).toBe('twinkleSoft')
+        expect(dur).toBeGreaterThanOrEqual(3)
+        expect(dur).toBeLessThanOrEqual(6)
+      } else {
+        expect(m![1]).toBe('twinkleSoft')
+        expect(dur).toBeGreaterThanOrEqual(5)
+        expect(dur).toBeLessThanOrEqual(9)
+      }
+    }
+  })
+
+  it('色温微变化：白为主（≥60），冷蓝/暖白/淡紫各占少数', () => {
+    const white = stars.filter((s) => s.color === '#ffffff').length
+    const blue = stars.filter((s) => s.color === '#dbe4ff').length
+    const warm = stars.filter((s) => s.color === '#fff4e0').length
+    const purple = stars.filter((s) => s.color === '#e8dcff').length
+    expect(white).toBeGreaterThanOrEqual(60)
+    expect(blue).toBeGreaterThanOrEqual(10)
+    expect(warm).toBeGreaterThanOrEqual(5)
+    expect(purple).toBeGreaterThanOrEqual(2)
+    expect(white + blue + warm + purple).toBe(90)
   })
 })
 

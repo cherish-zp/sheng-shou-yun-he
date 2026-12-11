@@ -665,24 +665,24 @@ function onTabDragEnd(): void {
 
 <template>
   <div
-    class="layout flex h-screen flex-col bg-background/45 text-foreground"
+    class="layout flex h-screen flex-col bg-background/30 text-foreground"
     :class="[
       { resizing, 'files-resizing': filesResizing },
       resizing || filesResizing ? 'cursor-col-resize select-none' : '',
     ]"
     data-test="layout"
   >
-    <!-- 皮肤继承模式:面层透明度 85 = SURFACE_ALPHA(skin/spec.ts)×100,动态皮肤
-         (App 内全局 SkinBackdrop,负 z 层)从根容器/顶栏/侧栏的 15% 透出;内容
-         容器保持透明,浮层(toast/菜单/弹窗)保持实色。禁止 backdrop-filter——
-         其祖先会困住内部 fixed 定位的弹层。注释置于根内保持单根模板,顶层注释
-         会让组件变 fragment 而破坏以根元素为前提的用例。 -->
+    <!-- 皮肤继承模式(第八轮降密):栏玻璃 blur-md(12px)+底色 /35——24px 模糊核
+         会把 1~2.5px 星点与 2px 流星细线在 backdrop 内物理抹除,降密后亮星/流星
+         透过毛玻璃呈柔光斑「隐约可见」。栏内 fixed 弹层(es-settings 等)已全部
+         Teleport 到 body,栏上 backdrop-filter 安全;唯根容器不加(toast 是其
+         fixed 后代,须以视口为包含块)。浮层(toast/菜单/弹窗)保持实色。 -->
     <!-- 标题栏双栏合一:topbar 整行可拖动窗口(--wails-draggable 是 Wails v2 的
          窗口拖拽 CSS 契约),交互按钮逐个降级为 no-drag 保证可点击。
          定高 40px 与 macOS 标题栏视觉融合;padding-left 78px 给左上角红绿灯
          留位(标准位三枚按钮约 60px 宽,余量让品牌标识与红绿灯不贴)。 -->
     <header
-      class="z-10 flex h-10 flex-none items-center gap-1 border-b border-glass-border bg-background/45 pr-3 pl-[78px]"
+      class="z-10 flex h-10 flex-none items-center gap-1 border-b border-glass-border bg-background/40 pr-3 pl-[78px] backdrop-blur-md backdrop-saturate-150"
       data-test="topbar"
       style="--wails-draggable: drag"
     >
@@ -776,7 +776,7 @@ function onTabDragEnd(): void {
 
     <div class="flex min-h-0 flex-1">
       <aside
-        class="sidebar flex-none overflow-auto border-r border-glass-border bg-sidebar/50 text-sidebar-foreground"
+        class="sidebar flex-none overflow-auto border-r border-glass-border bg-sidebar/35 text-sidebar-foreground backdrop-blur-md backdrop-saturate-150"
         :style="{ width: `${sidebarWidth}px` }"
         data-test="sidebar"
       >
@@ -869,7 +869,7 @@ function onTabDragEnd(): void {
 
       <aside
         v-if="filesOpen"
-        class="files-sidebar flex-none overflow-auto border-l border-glass-border bg-sidebar/50 text-sidebar-foreground"
+        class="files-sidebar flex-none overflow-auto border-l border-glass-border bg-sidebar/35 text-sidebar-foreground backdrop-blur-md backdrop-saturate-150"
         :style="{ width: `${filesWidth}px` }"
         data-test="files-sidebar"
       >

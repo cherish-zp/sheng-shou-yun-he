@@ -10,6 +10,8 @@ import type {
   SkinColor,
   SkinFieldMask,
   SkinMeteorStreak,
+  SkinNightSky,
+  SkinNightTier,
   SkinRing,
   SkinStarField,
 } from '@/skin/spec'
@@ -115,6 +117,99 @@ export function starLayouts(field: SkinStarField, width: number, height: number)
 }
 
 const frac = (v: number): number => v - Math.floor(v)
+
+/** 夜空星点视图（流星皮肤第六轮：百分比定位 + 内联 CSS 闪烁动画，零测量依赖）。 */
+export interface NightStarView {
+  /** 定位（0...100%）。 */
+  leftPct: number
+  topPct: number
+  /** 尺寸（px）。 */
+  sizePx: number
+  /** 基础透明度（大星亮、小星暗；闪烁动画期间被关键帧接管）。 */
+  opacity: number
+  /** 色温池取样（白为主、蓝/暖/紫少量）。 */
+  color: string
+  /** box-shadow 辉光（none / soft / glow）。 */
+  boxShadow: string
+  /** 内联 CSS animation（'none' = 不闪）。 */
+  animation: string
+}
+
+/**
+ * 夜空星幕确定性生成（流星皮肤第六轮「星夜流心」）：
+ * - 三档星等（微/中/亮）逐档连排，大小与亮度强相关；
+ * - 银河带：band.ratio 比例的星聚在中心线 ±spread 斜带内，其余纯随机；
+ * - 闪烁：按档位 twinkleChance 确定性取样，亮星 twinkle（缩放）、
+ *   微/中星 twinkleSoft（仅透明度），时长/延迟取档位区间；
+ * - 全部用黄金比例低差异序列模拟随机——同参必同出，可单测可复现。
+ */
+export function nightSkyLayouts(sky: SkinNightSky): NightStarView[] {
+  const { tiers, band, palette } = sky
+  const tierList: SkinNightTier[] = [tiers.micro, tiers.mid, tiers.bright]
+  const total = tierList.reduce((sum, t) => sum + t.count, 0)
+  const shadows: Record<SkinNightTier['glow'], string> = {
+    none: 'none',
+    soft: '0 0 2px rgba(255,255,255,0.4)',
+    // 第八轮:亮星光晕扩成面状双层辉光(6px 核心 + 16px 外晕,视觉实体 ~24px)——
+    // 点状星经 12px backdrop-blur 的 2D 高斯扩散(~100 倍面积)会被毛玻璃完全
+    // 抹除;面状辉光透过后仍成柔光斑,左/右栏毛玻璃后「隐约透出」。
+    glow: '0 0 6px rgba(255,255,255,0.9), 0 0 16px rgba(180,200,255,0.45)',
+  }
+  const out: NightStarView[] = []
+  for (let i = 0; i < total; i++) {
+    // 档位：前段微星、中段中星、尾段亮星（连排，测试可按区间断言）。
+    let tier = tiers.micro
+    let idx = i
+    for (const t of tierList) {
+      if (idx < t.count) {
+        tier = t
+        break
+      }
+      idx -= t.count
+    }
+    // 各维度独立乘子的低差异伪随机（避免同 i 各维度相关）。
+    const uLeft = frac(i * 0.6180339887 + 0.13)
+    const uTop = frac(i * 0.7548776662 + 0.37)
+    const uBand = frac(i * 0.4198437565 + 0.71)
+    const uFine = frac(i * 0.5698402909 + 0.29)
+    const uTw = frac(i * 0.3248477925 + 0.61)
+    const uDur = frac(i * 0.2360679775 + 0.83)
+    const uColor = frac(i * 0.3819660113 + 0.47)
+
+    let left = uLeft * 100
+    let top = uTop * 100
+    if (uBand < band.ratio) {
+      // 银河带：中心线 top = a + b×left%，上下 ±spread 散布（钳到画布）。
+      const centerTop = band.center[0] + (left / 100) * band.center[1]
+      top = centerTop + (uFine - 0.5) * 2 * band.spread
+      top = Math.max(0, Math.min(100, top))
+    }
+
+    const [sMin, sMax] = tier.sizeRange
+    const sizePx = Math.round((sMin + (sMax - sMin) * uFine) * 100) / 100
+    const [oMin, oMax] = tier.opacityRange
+    const opacity = Math.round((oMin + (oMax - oMin) * uFine) * 1000) / 1000
+    const color = palette[Math.min(palette.length - 1, Math.floor(uColor * palette.length))]
+
+    let animation = 'none'
+    if (uTw < tier.twinkleChance) {
+      const [tMin, tMax] = tier.twinkleRange
+      const dur = Math.round((tMin + (tMax - tMin) * uDur) * 100) / 100
+      const delay = Math.round(uFine * 400) / 100
+      animation = `${tier.twinkleKind} ${dur}s ease-in-out ${delay}s infinite`
+    }
+    out.push({
+      leftPct: Math.round(left * 1000) / 1000,
+      topPct: Math.round(top * 1000) / 1000,
+      sizePx,
+      opacity,
+      color,
+      boxShadow: shadows[tier.glow],
+      animation,
+    })
+  }
+  return out
+}
 
 /**
  * blob 公转轨道关键帧：72 采样整圆（首尾闭合），覆盖全圆、永不回头——

@@ -554,7 +554,7 @@ function close(): void {
        DialogContent 的视口盒内 grid 居中,避免 transform 破坏内部 fixed
        定位(删除确认层 absolute inset-0 依赖 DialogContent 的视口盒)。 -->
   <DialogRoot :open="show">
-    <DialogOverlay v-if="show" class="fixed inset-0 z-50 bg-black/50" />
+    <DialogOverlay v-if="show" class="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]" />
     <DialogContent
       v-if="show"
       class="fixed inset-0 z-50 grid place-items-center overflow-hidden p-4"
@@ -563,7 +563,7 @@ function close(): void {
       <!-- 玻璃面板:半透明面(--background 已令牌化)+ backdrop-blur 模糊透出流光皮肤。
            删除确认层(:960)是本面板的兄弟节点(同在 DialogContent 视口盒内),
            故本面板加 backdrop-filter 不影响其 absolute 定位。 -->
-      <div class="modal flex max-h-[85vh] w-[460px] max-w-[92vw] flex-col overflow-hidden rounded-lg border border-glass-border bg-background/80 backdrop-blur-xl backdrop-saturate-150 shadow-glass">
+      <div class="modal flex max-h-[85vh] w-[460px] max-w-[92vw] flex-col overflow-hidden rounded-lg border border-glass-border bg-popover backdrop-blur-xl backdrop-saturate-150 shadow-glass">
         <DialogHeader class="modal-header flex-row items-center justify-between gap-2 border-b border-border px-4 py-3 text-left">
           <DialogTitle class="modal-title text-[15px] font-semibold" data-test="modal-title">{{ editing ? '编辑连接' : '新建连接' }}</DialogTitle>
           <DialogDescription class="sr-only">连接配置表单</DialogDescription>
@@ -585,7 +585,7 @@ function close(): void {
                 :key="c.type"
                 type="button"
                 class="type-card flex flex-col items-center gap-1 rounded-lg border px-2 py-2.5 transition-colors"
-                :class="form.connType === c.type ? 'active border-primary bg-background ring-1 ring-primary/30' : 'border-border bg-muted/40 hover:border-ring hover:bg-background'"
+                :class="form.connType === c.type ? 'active border-primary bg-card ring-1 ring-primary/30' : 'border-border bg-muted/40 hover:border-ring hover:bg-background'"
                 :data-test="`type-card-${c.type}`"
                 @click="pickType(c.type)"
               >
@@ -961,7 +961,7 @@ function close(): void {
       <!-- 删除确认层:结构与 ConfirmDialog 同构,absolute 覆盖 DialogContent
            的视口盒(面板无 transform,定位不受影响),自建以叠在弹窗之上。 -->
       <div v-if="deleteConfirmOpen" class="delete-confirm-backdrop absolute inset-0 z-[1200] grid place-items-center bg-black/50 p-4" data-test="delete-confirm-dialog" @click.self="cancelDeleteConnection">
-        <div class="delete-confirm w-[380px] max-w-[calc(100vw-48px)] rounded-xl border border-glass-border bg-background/80 p-4.5 backdrop-blur-xl backdrop-saturate-150 shadow-glass">
+        <div class="delete-confirm w-[380px] max-w-[calc(100vw-48px)] rounded-xl border border-glass-border bg-popover p-4.5 backdrop-blur-xl backdrop-saturate-150 shadow-glass">
           <div class="delete-confirm-title mb-3 text-sm font-semibold">确认操作</div>
           <p class="delete-confirm-message m-0 text-[13px] leading-relaxed" data-test="delete-confirm-message">
             确认删除连接「{{ props.connection?.name ?? '' }}」？连接配置将被移除，此操作不可恢复。

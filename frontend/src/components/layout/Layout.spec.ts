@@ -1481,15 +1481,16 @@ describe('Layout', () => {
 
   // --- 皮肤系统集成:面层半透明(继承模式) ---------------------------------------
 
-  it('面层半透明:根/顶栏/侧栏/右栏类含 /45,浮层保持实色', async () => {
+  it('面层半透明:根/顶栏/侧栏/右栏更低透明让皮肤背景透出,浮层保持实色', async () => {
     const { wrapper } = mountLayout([conn('a')])
-    // 60 = 面层 alpha:比 0.85 更透,让动态皮肤(尤其深色夜空)
-    // 透出不冲淡;浮层仍实色保可读。
-    expect(wrapper.find('[data-test="layout"]').classes()).toContain('bg-background/45')
-    expect(wrapper.find('[data-test="topbar"]').classes()).toContain('bg-background/45')
-    expect(wrapper.find('[data-test="sidebar"]').classes()).toContain('bg-sidebar/50')
+    // 第八轮「星空真正贯穿三栏」:栏玻璃降密(blur 24px→12px、底色 /40→/35)——
+    // 24px 模糊核会把 1~2.5px 星点与 2px 流星细线物理抹除(backdrop 内的能量
+    // 稀释),降密后亮星/流星在毛玻璃后呈柔光斑「隐约可见」,玻璃质感保留。
+    expect(wrapper.find('[data-test="layout"]').classes()).toContain('bg-background/30')
+    expect(wrapper.find('[data-test="topbar"]').classes()).toContain('bg-background/40')
+    expect(wrapper.find('[data-test="sidebar"]').classes()).toContain('bg-sidebar/35')
     await wrapper.find('[data-test="btn-sql-files"]').trigger('click')
-    expect(wrapper.find('[data-test="files-sidebar"]').classes()).toContain('bg-sidebar/50')
+    expect(wrapper.find('[data-test="files-sidebar"]').classes()).toContain('bg-sidebar/35')
     // 浮层(toast)对应捕影 --background-solid 钩子:保持实色 bg-popover,可读性优先。
     const toast = useToastStore()
     toast.show('x')
@@ -1498,16 +1499,17 @@ describe('Layout', () => {
     expect(wrapper.find('[data-test="toast"]').classes()).not.toContain('bg-popover/45')
   })
 
-  it('玻璃化契约:顶栏/侧栏/右栏用玻璃高光边且不加 backdrop-filter', async () => {
+  it('玻璃化契约:三栏/顶栏/底栏带 backdrop-blur-md 降密玻璃,根容器不加(护 fixed 弹层)', async () => {
     const { wrapper } = mountLayout([conn('a')])
-    // 玻璃感靠半透明面层 + 高光细边(border-glass-border)表达;顶栏/侧栏/根容器
-    // 一律不得出现 backdrop-filter 相关类——其祖先会困住 Teleport 前的 fixed 弹层。
-    const ids = ['topbar', 'sidebar', 'layout']
-    for (const id of ids) {
+    // 第八轮:blur-xl(24px)→blur-md(12px)——星点透过毛玻璃可见与磨砂质感的
+    // 平衡点;栏内 fixed 弹层(es-settings 等)已全部 Teleport 到 body,栏上
+    // backdrop-filter 安全;唯根容器 .layout 保持无 backdrop(toast 是其
+    // fixed 后代,须以视口为包含块)。
+    for (const id of ['topbar', 'sidebar', 'status-bar']) {
       const el = wrapper.find(`[data-test="${id}"]`)
-      // 根/顶栏/侧栏一律不得出现 backdrop-filter 相关类。
-      expect(el.classes().some((c) => c.includes('backdrop'))).toBe(false)
+      expect(el.classes(), `${id} 须带 backdrop-blur-md`).toContain('backdrop-blur-md')
     }
+    expect(wrapper.find('[data-test="layout"]').classes().some((c) => c.includes('backdrop'))).toBe(false)
     // 顶栏与侧栏用玻璃高光边(border-glass-border)。
     expect(wrapper.find('[data-test="topbar"]').classes()).toContain('border-glass-border')
     expect(wrapper.find('[data-test="sidebar"]').classes()).toContain('border-glass-border')
@@ -1515,6 +1517,6 @@ describe('Layout', () => {
     await wrapper.find('[data-test="btn-sql-files"]').trigger('click')
     const files = wrapper.find('[data-test="files-sidebar"]')
     expect(files.classes()).toContain('border-glass-border')
-    expect(files.classes().some((c) => c.includes('backdrop'))).toBe(false)
+    expect(files.classes()).toContain('backdrop-blur-md')
   })
 })

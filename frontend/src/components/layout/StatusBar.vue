@@ -22,13 +22,13 @@ const online = computed(() => Object.values(store.statusById).filter((s) => s ==
 </script>
 
 <template>
-  <!-- DBX 化:flat 底(bg-muted/30)+ 语义 token 文字,数字列用 tabular-nums
-       对齐;错误消息截断展示,版本/署名恒定不换行。status-bar 为星夜流心主题
-       作用域钩子(scoped 样式据此重绘底色/上边框/文字色);online-dot 为「在线」
-       金色 pulse 指示点,仅在星夜流心主题下着色 + 动画(见文件末 scoped 样式),
-       不影响其余主题。 -->
+  <!-- DBX 化:flat 底(bg-muted/25 + 降密玻璃 blur-md)+ 语义 token 文字,数字列用
+       tabular-nums 对齐;错误消息截断展示,版本/署名恒定不换行。第八轮降密:
+       blur-lg(16px)→blur-md(12px),星点/流星透过底部状态栏隐约可见。status-bar
+       为星夜流心主题作用域钩子;online-dot 为「在线」金色 pulse 指示点,仅在星夜
+       流心主题下着色 + 动画(见文件末 scoped 样式),不影响其余主题。 -->
   <footer
-    class="status-bar flex flex-none items-center justify-between gap-4 border-t border-glass-border bg-muted/30 px-4 py-1 text-xs text-muted-foreground"
+    class="status-bar flex flex-none items-center justify-between gap-4 border-t border-glass-border bg-muted/25 px-4 py-1 text-xs text-muted-foreground backdrop-blur-md"
     data-test="status-bar"
   >
     <span class="tabular-nums whitespace-nowrap" data-test="status-count">连接 {{ total }} · 在线 <span class="online-dot" data-test="status-online-dot"></span>{{ online }}</span>
@@ -47,13 +47,13 @@ const online = computed(() => Object.values(store.statusById).filter((s) => s ==
    - 底色/上边框/文字色:覆盖默认的 bg-muted/30、border-glass-border、
      text-muted-foreground(本 scoped 选择器带 data-v,优先级高于 Tailwind 工具类);
    - online-dot:金色圆点 + 2s pulse(opacity 0.4→1 循环),缓动走 --ease。 */
-[data-theme="starry-flow"] .status-bar {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .status-bar {
   background: var(--bg-surface);
   border-top-color: var(--border-subtle);
   color: var(--text-secondary);
 }
 
-[data-theme="starry-flow"] .online-dot {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .online-dot {
   display: inline-block;
   width: 6px;
   height: 6px;

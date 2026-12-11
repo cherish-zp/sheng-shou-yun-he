@@ -19,6 +19,7 @@ import {
   fieldMaskCss,
   gridBackgroundCss,
   meteorFlightKeyframes,
+  nightSkyLayouts,
   paletteCycleKeyframes,
   ringMaskCss,
   ringMorphKeyframes,
@@ -182,7 +183,7 @@ const startAnimations = (): void => {
       run(el, starFlightKeyframes(s, w, h), { duration: s.durationMs / 1000, delay: s.delayMs / 1000 })
     })
   }
-  if (spec.decoration.kind === 'meteors') {
+  if (spec.decoration.kind === 'meteors' && spec.decoration.cssAnimation !== true) {
     spec.decoration.streaks.forEach((m, i) => {
       const el = root.querySelector<HTMLElement>(`[data-meteor-idx="${i}"]`)
       if (!el) return
@@ -266,6 +267,14 @@ const ringViews = computed(() =>
   }),
 )
 
+// 夜空星幕（流星皮肤第六轮）：三档星等 + 银河带 + 色温池，百分比定位 +
+// 内联 CSS 闪烁（twinkle/twinkleSoft），不依赖画布测量、不走 WAAPI。
+const nightStars = computed(() => {
+  if (props.spec.decoration.kind !== 'meteors') return []
+  return props.spec.decoration.nightSky ? nightSkyLayouts(props.spec.decoration.nightSky) : []
+})
+
+// 星尘（stardust 皮肤）保持 WAAPI 穿越语义。
 const stars = computed(() => {
   if (props.spec.decoration.kind !== 'stars') return []
   const field = props.spec.decoration.field
@@ -281,12 +290,22 @@ const stars = computed(() => {
 
 const meteors = computed(() => {
   if (props.spec.decoration.kind !== 'meteors') return []
+  const css = props.spec.decoration.cssAnimation === true
   return props.spec.decoration.streaks.map((m, i) => {
     const x = m.startX * size.value.w
     const y = (1 - m.startY) * size.value.h
     return {
       idx: i,
+      css,
       len: m.length * size.value.w,
+      // CSS 模式：百分比定位（零测量依赖）+ 内联 meteor-fall 动画（错峰时长/延迟）。
+      leftPct: Math.round(m.startX * 1000) / 10,
+      topPct: Math.round((1 - m.startY) * 1000) / 10,
+      anim: `meteor-fall ${m.cycle}s linear ${m.delay}s infinite`,
+      // 第八轮：飞程按视口宽换算（-35° 斜向左下，tan35°≈0.700）——固定
+      // -700px 在宽窗飞不完全程；CSS 变量下发到元素，keyframes 内消费。
+      dxPx: Math.round(-0.92 * size.value.w * 100) / 100,
+      dyPx: Math.round(0.644 * size.value.w * 100) / 100,
       x,
       y,
       angle: -m.angleDegrees,
@@ -453,6 +472,26 @@ const hasPalettes = computed(() => paletteGroups.value !== null)
       :style="{ backgroundImage: gridBackgroundCss(spec.decoration.lineColor), backgroundSize: `${spec.decoration.spacing * 100}% ${spec.decoration.spacing * 100}%` }"
     ></div>
 
+    <!-- 装饰：夜空星幕（流星皮肤第六轮：90 颗三档星等 + 银河带 + CSS 闪烁） -->
+    <template v-if="nightStars.length > 0">
+      <span
+        v-for="(s, i) in nightStars"
+        :key="`n${i}`"
+        data-test="skin-star"
+        class="night-star absolute rounded-full will-change-[opacity,transform]"
+        :style="{
+          left: `${s.leftPct}%`,
+          top: `${s.topPct}%`,
+          width: `${s.sizePx}px`,
+          height: `${s.sizePx}px`,
+          background: s.color,
+          opacity: s.opacity,
+          boxShadow: s.boxShadow === 'none' ? undefined : s.boxShadow,
+          animation: s.animation === 'none' ? undefined : s.animation,
+        }"
+      ></span>
+    </template>
+
     <!-- 装饰：星尘（单向匀速穿越，起终点在画布外） -->
     <template v-if="spec.decoration.kind === 'stars'">
       <div
@@ -471,22 +510,22 @@ const hasPalettes = computed(() => paletteGroups.value !== null)
       ></div>
     </template>
 
-    <!-- 装饰：流星（白头紫尾、双层辉光、错峰飞行） -->
+    <!-- 装饰：地平线光晕（流星皮肤第六轮：贯穿整窗底部的径向光晕 + 呼吸） -->
+    <div v-if="spec.decoration.kind === 'meteors' && spec.decoration.horizonGlow" class="skin-horizon-glow" data-test="skin-horizon-glow"></div>
+
+    <!-- 装饰：流星。CSS 模式（流星皮肤第六轮）：纯 CSS keyframes——右上→左下
+         （-35°）拖尾渐隐、错峰此起彼伏，WKWebView 实测可见的画法；其余皮肤
+         走 WAAPI（px 位相 + run() 挂关键帧）。 -->
     <template v-if="spec.decoration.kind === 'meteors'">
       <div
         v-for="m in meteors"
         :key="`m${m.idx}`"
         :data-meteor-idx="m.idx"
         data-test="skin-meteor"
-        class="absolute left-0 top-0"
-        :style="{
-          width: `${m.len}px`,
-          height: '2px',
-          transformOrigin: '0 0',
-          transform: m.pose,
-          background: 'linear-gradient(90deg, rgba(255,255,255,0), rgba(150,180,255,0.35) 55%, rgba(255,255,255,0.95) 100%)',
-          borderRadius: '1px',
-        }"
+        class="skin-meteor-css absolute"
+        :style="m.css
+          ? { left: `${m.leftPct}%`, top: `${m.topPct}%`, width: `${m.len}px`, animation: m.anim, '--meteor-dx': `${m.dxPx}px`, '--meteor-dy': `${m.dyPx}px` }
+          : { width: `${m.len}px`, transformOrigin: '0 0', transform: m.pose }"
       ></div>
     </template>
 
@@ -494,3 +533,103 @@ const hasPalettes = computed(() => paletteGroups.value !== null)
     <div v-if="spec.vignette" data-test="skin-vignette" class="absolute inset-0" :style="{ background: vignetteCss(spec.vignette) }"></div>
   </div>
 </template>
+
+<style>
+/* 夜空星幕（流星皮肤第六轮）：闪烁动画只动 opacity/transform（合成器加速）。
+   亮星 twinkle 带缩放，微/中星 twinkleSoft 仅透明度——错开节奏防同步晃眼。 */
+.night-star {
+  pointer-events: none;
+}
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+@keyframes twinkleSoft {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+/* 流星（CSS 模式）：头亮尾暗拖尾渐变 + 双层辉光，右上→左下（-35°）。
+   飞程经 --meteor-dx/dy 按视口宽内联下发（第八轮：宽窗也能从右栏飞到
+   左栏，固定 -700px 在 >1500px 窗口飞不完全程）；只动 transform/opacity
+   不重排；时长/延迟由 streaks 内联（错峰此起彼伏）。WAAPI 模式复用底样式，
+   仅 transform-origin 被内联 0 0 覆盖。 */
+.skin-meteor-css {
+  position: absolute;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    rgb(255 255 255 / 0) 0%,
+    rgb(200 215 255 / 0.2) 30%,
+    rgb(230 240 255 / 0.6) 65%,
+    rgb(255 255 255 / 1) 100%
+  );
+  box-shadow:
+    0 0 6px rgb(180 200 255 / 0.7),
+    0 0 14px rgb(140 170 255 / 0.35);
+  transform-origin: right center;
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+@keyframes meteor-fall {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) rotate(-35deg);
+  }
+  10% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--meteor-dx, -700px), var(--meteor-dy, 490px)) rotate(-35deg);
+  }
+}
+
+/* 地平线光晕：贯穿整窗底部的径向光晕（ellipse 收拢成光源），
+   blur 羽化 + 18s 呼吸；只动 opacity 不重排。第八轮：max-width 解除
+   1600px 上限——宽屏窗口光晕同样从左到右贯穿，不被收窄。 */
+.skin-horizon-glow {
+  position: absolute;
+  left: 50%;
+  bottom: -200px;
+  transform: translateX(-50%);
+  width: 100%;
+  height: 400px;
+  background: radial-gradient(
+    ellipse 45% 60% at 50% 100%,
+    rgb(170 190 255 / 0.45) 0%,
+    rgb(150 170 255 / 0.25) 30%,
+    rgb(130 150 255 / 0.1) 55%,
+    transparent 75%
+  );
+  filter: blur(40px);
+  animation: horizon-breath 18s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes horizon-breath {
+  0%,
+  100% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+</style>

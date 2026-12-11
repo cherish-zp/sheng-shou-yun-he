@@ -38,9 +38,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 <template>
   <Teleport to="body">
-    <div v-if="show" class="fixed inset-0 z-[1200] flex items-center justify-center bg-black/50">
+    <div v-if="show" class="fixed inset-0 z-[1200] flex items-center justify-center bg-black/50 backdrop-blur-[2px]">
       <div
-        class="flex h-[70vh] w-[760px] max-w-[calc(100vw-48px)] flex-col gap-3 rounded-lg border border-glass-border bg-background/80 p-4 text-foreground shadow-glass backdrop-blur-xl backdrop-saturate-150"
+        class="flex h-[70vh] w-[760px] max-w-[calc(100vw-48px)] flex-col gap-3 rounded-lg border border-glass-border bg-popover p-4 text-foreground shadow-glass backdrop-blur-xl backdrop-saturate-150"
         data-test="docs-dialog"
       >
         <div class="flex items-center justify-between">

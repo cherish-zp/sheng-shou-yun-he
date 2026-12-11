@@ -64,7 +64,22 @@ describe('SkinBackdrop 结构渲染', () => {
     expect(stars.findAll('[data-test="skin-star"]').length).toBe(20)
 
     const meteors = mountBackdrop({ skin: 'meteor' })
-    expect(meteors.findAll('[data-test="skin-meteor"]').length).toBe(6)
+    expect(meteors.findAll('[data-test="skin-meteor"]').length).toBe(8)
+    // 流星皮肤是夜空主题（第八轮）：100 颗三档星等 + 银河带的满天星。
+    expect(meteors.findAll('[data-test="skin-star"]').length).toBe(100)
+    // 流星为纯 CSS keyframes（WKWebView 已验证可见的画法）：每条内联
+    // meteor-fall 动画（时长/延迟随 streaks 错峰），位移+透明度不动布局。
+    // 第八轮：飞程按视口宽换算（--meteor-dx/dy CSS 变量），宽窗也能
+    // 从右栏一路飞到左栏（jsdom 量宽 0 → 0px，仅断言变量已下发）。
+    const first = meteors.findAll('[data-test="skin-meteor"]')[0]
+    expect((first.element as HTMLElement).style.animation).toContain('meteor-fall')
+    expect((first.element as HTMLElement).style.getPropertyValue('--meteor-dx')).not.toBe('')
+    expect((first.element as HTMLElement).style.getPropertyValue('--meteor-dy')).not.toBe('')
+    // 地平线光晕：贯穿整窗底部的径向光晕（呼吸动画），流星皮肤专属——
+    // 径向渐变/blur/呼吸全挂在 .skin-horizon-glow 类上（非内联）。
+    const glow = meteors.find('[data-test="skin-horizon-glow"]')
+    expect(glow.exists()).toBe(true)
+    expect(glow.classes()).toContain('skin-horizon-glow')
   })
 
   it('静态缩略模式：根带 static 类、blob 静置在 t=0 位相', () => {

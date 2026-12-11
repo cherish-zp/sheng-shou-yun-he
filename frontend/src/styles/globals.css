@@ -33,6 +33,10 @@
   }
 
   body {
+    /* 滚动锁定:桌面 WebView 禁整页弹性下拉(macOS rubber-band)——星夜换装后
+       body 背景透明,状态栏下方一拖即把整页拉出位移;滚动只发生在各面板内部。 */
+    overflow: hidden;
+    overscroll-behavior: none;
     /* 旧 styles.css 的页面光晕与背景合并(legacy.css 的 --body-glow-*):
        光晕叠加在 shadcn --background 之上,文字/字体走 Geist。 */
     background:
@@ -105,22 +109,24 @@
 
   .sidebar, .files-sidebar {
     scrollbar-width: thin;
-    scrollbar-color: var(--dbx-scrollbar, var(--muted-foreground)) transparent;
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) 45%, transparent) transparent;
   }
-  .sidebar::-webkit-scrollbar, .files-sidebar::-webkit-scrollbar { width: 9px; }
+  /* 第六轮「星夜流心」:滚动条改细(6px)且半透明,深浅主题均自适应可辨。 */
+  .sidebar::-webkit-scrollbar, .files-sidebar::-webkit-scrollbar { width: 6px; }
   .sidebar::-webkit-scrollbar-thumb, .files-sidebar::-webkit-scrollbar-thumb {
-    background: var(--dbx-scrollbar, var(--muted-foreground));
-    border-radius: 5px;
-    border: 2px solid transparent;
-    background-clip: content-box;
+    background: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+    border-radius: 3px;
+  }
+  .sidebar::-webkit-scrollbar-thumb:hover, .files-sidebar::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
   }
   .sidebar::-webkit-scrollbar-track, .files-sidebar::-webkit-scrollbar-track { background: transparent; }
 
   /* 主内容区统一细滚动条:仅作用于 .layout 内的 <main>(消息表格滚动容器、
-     SQL 控制台、结果区等),sidebar/files-sidebar 保留各自 9px 规则。颜色/
+     SQL 控制台、结果区等),sidebar/files-sidebar 保留各自 6px 规则。颜色/
      尺寸一律消费 ui-tokens 中性令牌,不写死色值;hover 加深一档。 */
   :root {
-    --ui-scrollbar-size: 8px;
+    --ui-scrollbar-size: 6px;
     --ui-scrollbar-thumb: var(--ui-slate-400);
     --ui-scrollbar-thumb-hover: var(--ui-slate-500);
   }
@@ -141,6 +147,24 @@
   .layout main ::-webkit-scrollbar-thumb:hover {
     background: var(--ui-scrollbar-thumb-hover);
     background-clip: content-box;
+  }
+
+  /* 第六轮「星夜流心」:主操作按钮(查询/发送)统一蓝调半透明——星夜流心主题
+     或流星皮肤(data-skin 由 useSkinBootstrap 同步)下,把实心 primary 换成
+     蓝调玻璃质感,与星空冷色调统一;其余主题保持 shadcn primary 原样。 */
+  :is([data-theme="starry-flow"], [data-skin="meteor"]) .night-action {
+    background: rgb(124 156 255 / 0.16);
+    color: #b8c8ff;
+    border: 1px solid rgb(124 156 255 / 0.32);
+  }
+  :is([data-theme="starry-flow"], [data-skin="meteor"]) .night-action:hover {
+    background: rgb(124 156 255 / 0.28);
+    color: #fff;
+  }
+  :is([data-theme="starry-flow"], [data-skin="meteor"]) .night-action:disabled {
+    background: rgb(124 156 255 / 0.08);
+    color: var(--muted-foreground);
+    border-color: rgb(124 156 255 / 0.16);
   }
   .layout main ::-webkit-scrollbar-track {
     background: transparent;

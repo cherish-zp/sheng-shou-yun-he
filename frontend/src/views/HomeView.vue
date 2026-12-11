@@ -73,12 +73,13 @@ const FEATURES: Feature[] = [
 </template>
 
 <style scoped>
-/* 「星夜流心」暗色主题适配:仅在该主题作用域下生效,其余主题保持原实心块外观。
+/* 「星夜流心」暗色视觉适配:星夜流心主题或流星皮肤(useSkinBootstrap 同步
+   data-skin)下生效,其余主题保持原实心块外观。
    - glass-card:去「死黑」改真玻璃(半透明渐变 + backdrop blur),hover 上浮 + 蓝色辉光;
    - title-gradient:标题渐变文字(background-clip: text);
    - glass-badge:数据源玻璃胶囊。
    只消费主题令牌(--ease / --dur-base 等),玻璃配方 rgba 为设计规格给定。 */
-[data-theme="starry-flow"] .glass-card {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-card {
   background: linear-gradient(135deg, rgb(255 255 255 / 0.1) 0%, rgb(255 255 255 / 0.04) 100%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   backdrop-filter: blur(20px) saturate(160%);
@@ -89,7 +90,7 @@ const FEATURES: Feature[] = [
   transition: all var(--dur-base) var(--ease);
 }
 
-[data-theme="starry-flow"] .glass-card:hover {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-card:hover {
   transform: translateY(-3px);
   border-color: rgb(124 156 255 / 0.5);
   box-shadow:
@@ -98,14 +99,14 @@ const FEATURES: Feature[] = [
     0 0 24px rgb(124 156 255 / 0.25);
 }
 
-[data-theme="starry-flow"] .title-gradient {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .title-gradient {
   background: linear-gradient(90deg, #ffffff, #a8bcff);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 
-[data-theme="starry-flow"] .glass-badge {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-badge {
   background: rgb(255 255 255 / 0.08);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
@@ -113,7 +114,7 @@ const FEATURES: Feature[] = [
 }
 
 /* 地球图标:缓慢浮动呼吸(锦上添花,仅星夜流心主题)。只动 transform,不重排。 */
-[data-theme="starry-flow"] .globe-float {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .globe-float {
   animation: globe-float 6s ease-in-out infinite;
 }
 @keyframes globe-float {
@@ -129,16 +130,16 @@ const FEATURES: Feature[] = [
 /* 数据源标签 hover 品牌色微光(Kafka 橙 / MySQL 蓝 / TiDB 绿 / PostgreSQL 蓝 /
    Hive 黄 / ClickHouse 绿 / Elasticsearch 青 / Redis 红)。仅描边 + 外发光,
    不动 width/height,合成器友好。 */
-[data-theme="starry-flow"] .glass-badge[data-brand]:hover {
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-badge[data-brand]:hover {
   border-color: color-mix(in srgb, var(--brand-color) 55%, transparent);
   box-shadow: 0 0 14px color-mix(in srgb, var(--brand-color) 35%, transparent);
 }
-[data-theme="starry-flow"] .glass-badge[data-brand='Kafka'] { --brand-color: #ff6b35; }
-[data-theme="starry-flow"] .glass-badge[data-brand='MySQL'] { --brand-color: #00758f; }
-[data-theme="starry-flow"] .glass-badge[data-brand='TiDB'] { --brand-color: #64c864; }
-[data-theme="starry-flow"] .glass-badge[data-brand='PostgreSQL'] { --brand-color: #699eca; }
-[data-theme="starry-flow"] .glass-badge[data-brand='Hive'] { --brand-color: #f5c542; }
-[data-theme="starry-flow"] .glass-badge[data-brand='ClickHouse'] { --brand-color: #7ee787; }
-[data-theme="starry-flow"] .glass-badge[data-brand='Elasticsearch'] { --brand-color: #00bfb3; }
-[data-theme="starry-flow"] .glass-badge[data-brand='Redis'] { --brand-color: #ff4438; }
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-badge[data-brand='Kafka'] { --brand-color: #ff6b35; }
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-badge[data-brand='MySQL'] { --brand-color: #00758f; }
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-badge[data-brand='TiDB'] { --brand-color: #64c864; }
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-badge[data-brand='PostgreSQL'] { --brand-color: #699eca; }
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-badge[data-brand='Hive'] { --brand-color: #f5c542; }
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-badge[data-brand='ClickHouse'] { --brand-color: #7ee787; }
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-badge[data-brand='Elasticsearch'] { --brand-color: #00bfb3; }
+:is([data-theme="starry-flow"], [data-skin="meteor"]) .glass-badge[data-brand='Redis'] { --brand-color: #ff4438; }
 </style>
