@@ -76,7 +76,7 @@ jobs:
   # ---------- 四平台构建矩阵(全部依赖 check-versions)----------
   build-darwin-arm64:
     needs: check-versions
-    runs-on: macos-14 # Apple Silicon
+    runs-on: macos-15 # Apple Silicon(macos-14 runner 已被 GitHub 淘汰)
     steps:
       - uses: actions/checkout@v4
 
@@ -113,7 +113,7 @@ jobs:
 
   build-darwin-amd64:
     needs: check-versions
-    runs-on: macos-14 # macos-14 是 Apple Silicon 机器,交叉编译 Intel 版
+    runs-on: macos-15 # macos-15 是 Apple Silicon 机器,交叉编译 Intel 版(macos-14 已淘汰)
     steps:
       - uses: actions/checkout@v4
 
