@@ -12,7 +12,7 @@
 |---|---|---|
 | darwin/arm64 | macos-14 | 原生构建 |
 | darwin/amd64 | macos-14 及交叉编译 | — |
-| windows/amd64 | windows-latest | NSIS 安装器为可选产物，步骤 `continue-on-error` |
+| windows/amd64 | windows-latest | NSIS 安装器为必需产物，Windows 安装版自动更新依赖它 |
 | linux/amd64 | ubuntu-22.04 | 构建前 `sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev`；**必须 22.04——24.04 只有 webkit2gtk-4.1** |
 
 GitHub 附件一律 ASCII 命名（逐字精确）：
@@ -22,16 +22,16 @@ GitHub 附件一律 ASCII 命名（逐字精确）：
 - `ShengShouYunHe-<tag>-windows-amd64.zip`
 - `ShengShouYunHe-<tag>-linux-amd64.tar.gz`
 - `SHA256SUMS.txt`
-- `ShengShouYunHe-<tag>-windows-amd64-installer.exe`（可选，NSIS 安装器）
+- `ShengShouYunHe-<tag>-windows-amd64-installer.exe`（必需，NSIS 安装器）
 
 Gitee 附件中文命名：`圣手运河-<tag>-...`（如 `圣手运河-v1.7.1-darwin-arm64.zip`），由同步脚本上传时自动改名；`SHA256SUMS.txt` 两侧同名，不改。
 
 `SHA256SUMS.txt` 契约：
 
-- 每行 `<os>-<arch>: <64位hex>`，共 4 个平台键：`darwin-arm64` / `darwin-amd64` / `windows-amd64` / `linux-amd64`；
+- 每行 `<os>-<arch>: <64位hex>`，共 5 个键：`darwin-arm64` / `darwin-amd64` / `windows-amd64` / `linux-amd64` / `windows-amd64-installer`；
 - 其内容同时以 ```` ```sha256sums ```` 围栏块附在两平台 Release body 末尾（人类可读）；
 - 更新引擎以 `SHA256SUMS.txt` 附件为准做下载校验，Release body 里的围栏块仅供人读；
-- 安装器（`-installer.exe`）永远不会被自动更新选中。
+- **Windows 安装版**（Program Files，普通用户不可写）自动更新会下载 `-installer.exe`，经 UAC 提权后以 `/S` 静默安装到原目录并自动重启；**便携版**（运行目录可写）仍下载 zip 原位替换。安装器缺失的旧 Release 自动回退 zip。
 
 ## 2. 发版 SOP
 

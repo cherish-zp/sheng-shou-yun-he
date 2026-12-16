@@ -10,7 +10,8 @@ const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 // 状态机:checking → up-to-date / available → downloading → installing →
-// close(installing 期间后端写替换脚本并退出应用,重启后即新版本)。
+// close(installing 期间后端写替换/安装脚本并退出应用,重启后即新版本;
+// Windows 安装版会拉起 NSIS 安装器静默升级,可能弹一次 UAC)。
 // 下载进度靠轮询 UpdateProgress(引擎无关,不依赖 Wails 事件绑定);
 // 任一环节失败进入 error,提供「重试」与「打开下载页」两个出口。
 type Phase = 'checking' | 'uptodate' | 'available' | 'downloading' | 'installing' | 'error'
@@ -96,8 +97,16 @@ async function waitForDone(): Promise<boolean> {
         if (p.phase === 'done') {
           stopPolling()
           phase.value = 'installing'
-          await getApi().applyUpdate({})
-          resolve(true)
+          try {
+            await getApi().applyUpdate({})
+            resolve(true)
+          } catch (e) {
+            // applyUpdate 失败(写脚本/启动安装器失败)必须回到错误态,
+            // 否则弹窗会永久停在「正在安装」。
+            phase.value = 'error'
+            errorText.value = e instanceof Error ? e.message : String(e)
+            resolve(false)
+          }
         } else if (p.phase === 'error') {
           stopPolling()
           phase.value = 'error'
@@ -166,6 +175,13 @@ const statusText = computed(() => {
             aria-hidden="true"
           ></span>
           {{ statusText }}
+        </div>
+        <div
+          v-if="phase === 'installing'"
+          class="text-xs leading-relaxed text-muted-foreground"
+          data-test="update-install-hint"
+        >
+          安装过程中如出现系统权限确认，请点“是”；安装完成后程序会自动重启。
         </div>
         <div
           v-if="phase === 'available' && result?.notes"

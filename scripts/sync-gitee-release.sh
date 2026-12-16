@@ -140,8 +140,8 @@ if [ -z "$(printf '%s' "${NOTES}" | tr -d '[:space:]')" ]; then
 fi
 
 # 围栏块与 CI 生成的 SHA256SUMS.txt 同格式、同内容(改名复制不改变文件内容)。
-# 键固定顺序:darwin-arm64 / darwin-amd64 / windows-amd64 / linux-amd64;
-# NSIS 安装器名虽含 windows-amd64,但后缀不同,不会误匹配。
+# 键固定顺序:darwin-arm64 / darwin-amd64 / windows-amd64 / linux-amd64 /
+# windows-amd64-installer。
 SUMS=""
 for key in darwin-arm64 darwin-amd64 windows-amd64 linux-amd64; do
   if [ "${key}" = "linux-amd64" ]; then
@@ -156,6 +156,13 @@ for key in darwin-arm64 darwin-amd64 windows-amd64 linux-amd64; do
     echo "::warning::缺少 ${key} 平台附件,sha256sums 围栏块缺该键"
   fi
 done
+INSTALLER="${UPLOAD_DIR}/圣手运河-${TAG}-windows-amd64-installer.exe"
+if [ -f "${INSTALLER}" ]; then
+  [ -z "${SUMS}" ] || SUMS="${SUMS}"$'\n'
+  SUMS="${SUMS}windows-amd64-installer: $(sha256_of "${INSTALLER}")"
+else
+  echo "::warning::缺少 windows-amd64-installer 安装器附件,sha256sums 围栏块缺该键"
+fi
 
 BODY_FILE="${TMP}/body.md"
 {

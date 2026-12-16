@@ -8,8 +8,8 @@
 #   ShengShouYunHe-<tag>-darwin-amd64.zip    (zip 内是 圣手运河.app)
 #   ShengShouYunHe-<tag>-windows-amd64.zip   (zip 内是 圣手运河.exe)
 #   ShengShouYunHe-<tag>-linux-amd64.tar.gz  (tar 内是 圣手运河 ELF 二进制)
-#   SHA256SUMS.txt(每行 <os>-<arch>: <64位hex>,固定四个平台键、固定顺序)
-#   可选:ShengShouYunHe-<tag>-windows-amd64-installer.exe(NSIS,缺失不影响发布)
+#   SHA256SUMS.txt(每行 <os>-<arch>: <64位hex>,四个平台键 + windows-amd64-installer)
+#   ShengShouYunHe-<tag>-windows-amd64-installer.exe(NSIS,Windows 安装版自动更新必需)
 #
 # 前提(一次性配置):
 # 1. origin 已配置双推送地址(Gitee + GitHub 镜像),`git push origin main --tags`
@@ -177,13 +177,29 @@ jobs:
       - name: Package exe
         run: Compress-Archive -Path build/bin/圣手运河.exe -DestinationPath "ShengShouYunHe-${{ github.ref_name }}-windows-amd64.zip"
 
-      # build/windows/installer 已有 NSIS 工程;NSIS 未进 runner 时跳过,不影响 zip 产物。
-      - name: Build NSIS installer (optional)
-        continue-on-error: true
+      # Windows 安装版自动更新依赖 NSIS 安装器(Program Files 无法由普通用户
+      # 原地覆盖),因此这里是必需产物,不再 continue-on-error。
+      - name: Ensure NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            $env:Path += ";C:\Program Files (x86)\NSIS"
+            "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          makensis -VERSION
+
+      - name: Build NSIS installer
         run: wails build --platform windows/amd64 -nsis
 
-      - name: Package installer (optional)
-        if: hashFiles('build/bin/*-amd64-installer.exe') != ''
+      - name: Verify installer
+        shell: pwsh
+        run: |
+          if (-not (Get-ChildItem build/bin/*-amd64-installer.exe -ErrorAction SilentlyContinue)) {
+            throw "NSIS installer was not produced"
+          }
+
+      - name: Package installer
         run: Copy-Item build/bin/*-amd64-installer.exe "ShengShouYunHe-${{ github.ref_name }}-windows-amd64-installer.exe"
 
       - uses: actions/upload-artifact@v4
@@ -252,8 +268,8 @@ jobs:
       - name: Generate SHA256SUMS.txt
         run: |
           TAG="${GITHUB_REF_NAME}"
-          # 契约格式:每行 <os>-<arch>: <64位hex>,固定四个平台键、固定顺序。
-          # 产物文件名由上游构建 job 契约决定,这里按名精确查找,缺任一平台直接 fail。
+          # 契约格式:每行 <os>-<arch>: <64位hex>,固定四个平台键、固定顺序;
+          # 另加 windows-amd64-installer 键,供 Windows 安装版自动更新校验安装器。
           : > dist/SHA256SUMS.txt
           for key in darwin-arm64 darwin-amd64 windows-amd64 linux-amd64; do
             if [ "${key}" = "linux-amd64" ]; then ext=tar.gz; else ext=zip; fi
@@ -264,6 +280,12 @@ jobs:
             fi
             printf '%s: %s\n' "${key}" "$(sha256sum "${f}" | awk '{print $1}')" >> dist/SHA256SUMS.txt
           done
+          installer="dist/ShengShouYunHe-${TAG}-windows-amd64-installer.exe"
+          if [ ! -f "${installer}" ]; then
+            echo "::error::缺少 Windows 安装器 ${installer},自动更新将无法完成安装"
+            exit 1
+          fi
+          printf '%s: %s\n' "windows-amd64-installer" "$(sha256sum "${installer}" | awk '{print $1}')" >> dist/SHA256SUMS.txt
           cat dist/SHA256SUMS.txt
 
       - name: Build release body

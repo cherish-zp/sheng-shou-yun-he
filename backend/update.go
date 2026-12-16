@@ -100,8 +100,8 @@ func cmpInt(a, b int) int {
 // pickAssetURL selects the release asset for the current OS+arch. 发布流水线
 // 的资产命名形如 圣手运河-v1.6.0-darwin-arm64.zip:先精确匹配
 // "<goos>-<goarch>",上游只提供单一架构包时按 "<goos>" 兜底;源码包
-// (不含平台名)永不被选中。自动更新只吃 zip/tar.gz 压缩包——windows
-// 另有 *-installer.exe 手动安装器,绝不能被自动更新选中。
+// (不含平台名)永不被选中。这里只负责 zip/tar.gz 原位替换包;Windows
+// 安装版(Program Files)另由 pickInstallerURL 选 NSIS 安装器。
 func pickAssetURL(rel giteeRelease, goos, goarch string) string {
 	exact := goos + "-" + goarch
 	fallback := ""
@@ -121,6 +121,26 @@ func pickAssetURL(rel giteeRelease, goos, goarch string) string {
 		}
 	}
 	return fallback
+}
+
+// pickInstallerURL selects the Windows NSIS installer asset. 安装到
+// Program Files 的应用无法由普通用户原地覆盖 exe,必须靠安装器提权完成
+// 升级;安装器缺失的旧 Release 返回空,调用方回退 zip。
+func pickInstallerURL(rel giteeRelease, goos, goarch string) string {
+	exact := goos + "-" + goarch
+	for _, a := range rel.Assets {
+		name := strings.ToLower(a.Name)
+		if a.BrowserDownloadURL == "" {
+			continue
+		}
+		if !strings.HasSuffix(name, "-installer.exe") {
+			continue
+		}
+		if strings.Contains(name, exact) {
+			return a.BrowserDownloadURL
+		}
+	}
+	return ""
 }
 
 // CheckUpdateRequest carries the frontend's current version.
@@ -233,7 +253,34 @@ func (a *App) fetchSHA256Sums(rel giteeRelease) map[string]string {
 // fetchPlatformSHA256 下载 release 的 sha256sums.txt 并取出当前平台对应的
 // 哈希;找不到文件、下载失败或没有本平台行时返回空串。
 func (a *App) fetchPlatformSHA256(rel giteeRelease, goos, goarch string) string {
-	return a.fetchSHA256Sums(rel)[goos+"-"+goarch]
+	return a.fetchSHA256ByKey(rel, goos+"-"+goarch)
+}
+
+// fetchSHA256ByKey 按 SHA256SUMS 的平台键取哈希,键形如 windows-amd64 或
+// windows-amd64-installer。
+func (a *App) fetchSHA256ByKey(rel giteeRelease, key string) string {
+	return a.fetchSHA256Sums(rel)[key]
+}
+
+// windowsNeedsInstaller reports whether the running Windows install cannot be
+// replaced in place by a normal user (典型: NSIS 安装到 Program Files)。
+// 用可写探测代替猜路径:便携版解压在用户可写目录时仍走 zip 原位替换。
+func windowsNeedsInstaller() bool {
+	if runtimeGOOS != "windows" {
+		return false
+	}
+	self, err := exePath()
+	if err != nil {
+		return true
+	}
+	f, err := os.CreateTemp(filepath.Dir(self), ".sheng-shou-update-probe-*")
+	if err != nil {
+		return true
+	}
+	name := f.Name()
+	f.Close()
+	os.Remove(name)
+	return false
 }
 
 // parseSHA256ForPlatform 从 SHA256SUMS 内容(每行 "<os>-<arch>: <64位十六
@@ -260,6 +307,15 @@ func parseSHA256Sums(content string) map[string]string {
 	return sums
 }
 
+// assetBaseName 返回下载 URL 的路径部分(小写、去掉 query),用于按后缀
+// 识别 NSIS 安装器/压缩包——Gitee 附件 URL 偶尔带查询参数。
+func assetBaseName(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Path != "" {
+		return strings.ToLower(u.Path)
+	}
+	return strings.ToLower(raw)
+}
+
 // lookupAssetSHA256 在前端未携带期望哈希时自行重查一次来源 release 的
 // SHA256SUMS(Gitee 主用,失败回退 GitHub):按下载 URL 精确对上资产后从
 // 资产名反推平台键,对不上则按当前 goos/goarch 取。两源都不可用或 release
@@ -276,19 +332,28 @@ func (a *App) lookupAssetSHA256(downloadURL string) string {
 	if len(sums) == 0 {
 		return ""
 	}
-	// 按 URL 精确对上资产,用资产名认出 sums 已知的平台键。
+	// 按 URL 精确对上资产,用资产名认出 sums 已知的平台键。安装器的键是
+	// windows-amd64-installer,若不过滤会被更短的 windows-amd64 命中而拿到
+	// zip 的哈希,故先按 "-installer" 后缀把两类键分开。
 	for _, asset := range rel.Assets {
 		if asset.BrowserDownloadURL != downloadURL {
 			continue
 		}
 		name := strings.ToLower(asset.Name)
+		isInstaller := strings.HasSuffix(name, "-installer.exe")
 		for platform, hash := range sums {
+			if isInstaller != strings.HasSuffix(platform, "-installer") {
+				continue
+			}
 			if strings.Contains(name, platform) {
 				return hash
 			}
 		}
 	}
 	// 对不上下载 URL:退回当前平台键(发布资产名与平台键同名约定)。
+	if strings.HasSuffix(assetBaseName(downloadURL), "-installer.exe") {
+		return sums[runtimeGOOS+"-"+runtimeGOARCH+"-installer"]
+	}
 	return sums[runtimeGOOS+"-"+runtimeGOARCH]
 }
 
@@ -317,6 +382,14 @@ func (a *App) CheckUpdate(req CheckUpdateRequest) (UpdateCheckResult, error) {
 		res.HasUpdate = true
 		res.DownloadURL = pickAssetURL(rel, runtimeGOOS, runtimeGOARCH)
 		res.SHA256 = a.fetchPlatformSHA256(rel, runtimeGOOS, runtimeGOARCH)
+		// Windows 安装版(Program Files)普通用户不可写,zip 原位替换必然
+		// 失败;改选 NSIS 安装器,由 ApplyUpdate 提权静默升级并重启。
+		if runtimeGOOS == "windows" && windowsNeedsInstaller() {
+			if installerURL := pickInstallerURL(rel, runtimeGOOS, runtimeGOARCH); installerURL != "" {
+				res.DownloadURL = installerURL
+				res.SHA256 = a.fetchSHA256ByKey(rel, runtimeGOOS+"-"+runtimeGOARCH+"-installer")
+			}
+		}
 	}
 	return res, nil
 }
@@ -430,8 +503,9 @@ type DownloadUpdateRequest struct {
 // DownloadUpdate fetches the release asset into a private staging dir and
 // unpacks the payload: macOS zips carry a 圣手运河.app tree, Windows zips
 // the payload exe, Linux tar.gz 落盘为 update.tar.gz 并在暂存目录安全解包
-// 出 圣手运河 二进制(ApplyUpdate 的替换脚本直接 mv,不再解包)。安装位置
-// 由 ApplyUpdate 决定(原位替换),与下载无关。
+// 出 圣手运河 二进制(ApplyUpdate 的替换脚本直接 mv,不再解包)。Windows
+// 安装版下载的是 NSIS 安装器,校验后原样落盘,由 ApplyUpdate 提权静默
+// 安装。安装位置由 ApplyUpdate 决定,与下载无关。
 func (a *App) DownloadUpdate(req DownloadUpdateRequest) error {
 	dl := a.downloadState()
 	dl.phase.Store(1)
@@ -466,8 +540,14 @@ func (a *App) DownloadUpdate(req DownloadUpdateRequest) error {
 	contentLength := resp.ContentLength
 
 	isTar := isTarGzAsset(req.URL)
+	// Windows 安装版下载的是 NSIS 安装器:校验后原样落盘,ApplyUpdate 直接
+	// 提权启动;zip/tar.gz 才需要解包。
+	isInstaller := strings.HasSuffix(assetBaseName(req.URL), "-installer.exe")
 	archiveName := "update.zip"
-	if isTar {
+	switch {
+	case isInstaller:
+		archiveName = "update-installer.exe"
+	case isTar:
 		archiveName = "update.tar.gz"
 	}
 	staging := filepath.Join(os.TempDir(), fmt.Sprintf("sheng-shou-yun-he-update-%d", time.Now().UnixNano()))
@@ -495,7 +575,10 @@ func (a *App) DownloadUpdate(req DownloadUpdateRequest) error {
 			return fmt.Errorf("更新包 SHA256 校验失败: %w", err)
 		}
 	}
-	if isTar {
+	if isInstaller {
+		// NSIS 安装器是可直接执行的产物,校验后保持原样;安装由 ApplyUpdate
+		// 以提权静默方式完成,不再解包。
+	} else if isTar {
 		// Linux 包:安全校验全部条目后在暂存目录解开二进制;替换脚本只 mv。
 		if _, err := extractTarGzPayload(archivePath, staging); err != nil {
 			dl.phase.Store(3)
@@ -830,10 +913,10 @@ fi
 `, src, target, target)
 }
 
-// buildWindowsUpdaterScript renders the detached batch script for Windows.
-// 运行中的 exe 不能覆盖但可以改名:旧 exe 原地改名备份 → 新 exe 复制回
-// 原路径 → start 重启 → 清理备份;复制失败立即还原。等待用 ping(非交互
-// 环境下 timeout 不可用)。
+// buildWindowsUpdaterScript renders the detached batch script for the portable
+// (zip) Windows install. 运行中的 exe 不能覆盖但可以改名:旧 exe 原地改名
+// 备份 → 新 exe 复制回原路径 → start 重启 → 清理备份;复制失败立即还原并
+// 重新拉起旧版。等待用 ping(非交互环境下 timeout 不可用)。
 func buildWindowsUpdaterScript(stagingDir, target string) string {
 	// Windows 路径强制反斜杠拼接:跨平台构建时 filepath.Join 会产出
 	// "C:\stage/圣手运河.exe" 这类混合分隔符,cmd 会把 / 当参数开关。
@@ -845,15 +928,65 @@ func buildWindowsUpdaterScript(stagingDir, target string) string {
 		`chcp 65001 >nul`,
 		`ping -n 3 127.0.0.1 >nul`,
 		fmt.Sprintf(`move /Y "%s" "%s.old"`, target, target),
-		`if errorlevel 1 exit /b 1`,
+		`if errorlevel 1 (`,
+		fmt.Sprintf(`  start "" "%s"`, target),
+		`  exit /b 1`,
+		`)`,
 		fmt.Sprintf(`copy /Y "%s" "%s"`, src, target),
 		`if errorlevel 1 (`,
 		fmt.Sprintf(`  move /Y "%s.old" "%s"`, target, target),
+		fmt.Sprintf(`  start "" "%s"`, target),
 		`  exit /b 1`,
 		`)`,
 		fmt.Sprintf(`start "" "%s"`, target),
 		`ping -n 4 127.0.0.1 >nul`,
 		fmt.Sprintf(`del "%s.old"`, target),
+		"",
+	}, "\r\n")
+}
+
+// windowsDir 按 Windows 分隔符取父目录。更新脚本的单元测试在 macOS 上
+// 运行,filepath.Dir 不认识反斜杠,故这里显式处理两种分隔符。
+func windowsDir(path string) string {
+	path = strings.TrimRight(path, `\/`)
+	if i := strings.LastIndexAny(path, `\/`); i >= 0 {
+		return path[:i]
+	}
+	return "."
+}
+
+// buildWindowsInstallerScript renders the detached batch script used by
+// Program Files installs. 普通用户无法覆盖 Program Files 下的 exe,必须启动
+// NSIS 安装器:等待旧进程退出 → Start-Process -Verb RunAs 提权并以 /S 静默
+// 安装到原目录 → 以普通用户身份重启新 exe。UAC 取消或安装失败时重新拉起
+// 旧版,避免「应用消失且没有重启」。
+func buildWindowsInstallerScript(installer, target string) string {
+	installDir := windowsDir(target)
+	return strings.Join([]string{
+		`@echo off`,
+		`chcp 65001 >nul`,
+		fmt.Sprintf(`set "APP=%s"`, target),
+		fmt.Sprintf(`set "INST=%s"`, installer),
+		fmt.Sprintf(`set "DIR=%s"`, installDir),
+		`set /a tries=0`,
+		`:waitloop`,
+		`tasklist /FI "IMAGENAME eq 圣手运河.exe" 2>nul | findstr /I /C:"圣手运河.exe" >nul`,
+		`if errorlevel 1 goto install`,
+		`set /a tries+=1`,
+		`if %tries% GEQ 60 goto install`,
+		`ping -n 2 127.0.0.1 >nul`,
+		`goto waitloop`,
+		`:install`,
+		// /D= 必须是安装器的最后一个参数且不能加引号;Start-Process 的
+		// -ArgumentList 按空格拼接,原样传给 NSIS。
+		`powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $p = Start-Process -FilePath '%INST%' -ArgumentList '/S','/D=%DIR%' -Verb RunAs -Wait -PassThru; exit $p.ExitCode } catch { exit 1 }"`,
+		`if errorlevel 1 (`,
+		fmt.Sprintf(`  start "" "%s"`, target),
+		`  exit /b 1`,
+		`)`,
+		fmt.Sprintf(`start "" "%s"`, target),
+		`ping -n 4 127.0.0.1 >nul`,
+		`del /q "%INST%" >nul 2>&1`,
 		"",
 	}, "\r\n")
 }
@@ -903,14 +1036,26 @@ func (a *App) ApplyUpdate(_ ApplyUpdateRequest) error {
 	var script string
 	var cmd *exec.Cmd
 	if runtimeGOOS == "windows" {
-		if _, err := findStagedExe(staging); err != nil {
-			return fmt.Errorf("更新包缺少 圣手运河.exe: %w", err)
-		}
 		script = filepath.Join(staging, "apply-update.bat")
-		if err := os.WriteFile(script, []byte(buildWindowsUpdaterScript(staging, filepath.Clean(self))), 0o755); err != nil {
-			return fmt.Errorf("写入更新脚本失败: %w", err)
+		installer := filepath.Join(staging, "update-installer.exe")
+		if st, statErr := os.Stat(installer); statErr == nil && st.Size() > 0 {
+			// 安装版:走 NSIS 静默安装,提权由安装器自身的 admin 清单触发。
+			content := buildWindowsInstallerScript(installer, filepath.Clean(self))
+			if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
+				return fmt.Errorf("写入更新脚本失败: %w", err)
+			}
+		} else {
+			// 便携版:没有安装器时保持 zip 原位替换。
+			if _, err := findStagedExe(staging); err != nil {
+				return fmt.Errorf("更新包缺少 圣手运河.exe: %w", err)
+			}
+			content := buildWindowsUpdaterScript(staging, filepath.Clean(self))
+			if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
+				return fmt.Errorf("写入更新脚本失败: %w", err)
+			}
 		}
 		cmd = exec.Command("cmd", "/c", script)
+		hideProcessWindow(cmd)
 	} else if runtimeGOOS == "linux" {
 		if _, err := os.Stat(filepath.Join(staging, "圣手运河")); err != nil {
 			return fmt.Errorf("更新包缺少已解包的 圣手运河: %w", err)

@@ -472,6 +472,10 @@ func TestBuildWindowsUpdaterScript(t *testing.T) {
 	if !strings.Contains(s, "@echo off\r\nchcp 65001 >nul") {
 		t.Fatalf("chcp 65001 must come right after @echo off:\n%s", s)
 	}
+	// 失败分支必须重新拉起旧版:否则应用退出后用户面前只剩「程序消失」。
+	if got := strings.Count(s, `start "" "C:\Apps\圣手运河.exe"`); got != 3 {
+		t.Fatalf("script must restart the app on success and both failure branches, got %d starts:\n%s", got, s)
+	}
 }
 
 // TestApplyUpdateSpawnsScriptWhenStaged 验证 macOS 用运行位置生成替换脚本
@@ -1139,5 +1143,203 @@ func TestCheckUpdateStripsSHA256Fence(t *testing.T) {
 	}
 	if want := "## 更新内容\n- 修复 A"; res.Notes != want {
 		t.Fatalf("notes must drop the sha256sums fence, got %q, want %q", res.Notes, want)
+	}
+}
+
+// --- 6. Windows 安装版:选 NSIS 安装器 → 静默安装 → 自动重启 ---
+
+// newWindowsInstallerReleaseServer 提供一个同时含 zip 与 installer 的 release,
+// SHA256SUMS 里两个键的哈希不同,便于断言「选包」与「哈希」一一对应。
+func newWindowsInstallerReleaseServer(t *testing.T) (srv *httptest.Server, zipHash, installerHash string) {
+	t.Helper()
+	zipHash = strings.Repeat("a", 64)
+	installerHash = strings.Repeat("b", 64)
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/releases/latest"):
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{
+			  "tag_name": "v1.12.0",
+			  "body": "",
+			  "assets": [
+			    {"name": "圣手运河-v1.12.0-windows-amd64.zip", "browser_download_url": "`+srv.URL+`/win.zip"},
+			    {"name": "圣手运河-v1.12.0-windows-amd64-installer.exe", "browser_download_url": "`+srv.URL+`/win-installer.exe"},
+			    {"name": "SHA256SUMS.txt", "browser_download_url": "`+srv.URL+`/SHA256SUMS.txt"}
+			  ]
+			}`)
+		case r.URL.Path == "/SHA256SUMS.txt":
+			fmt.Fprintf(w, "windows-amd64: %s\nwindows-amd64-installer: %s\n", zipHash, installerHash)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, zipHash, installerHash
+}
+
+// TestPickInstallerURL 验证安装器选择器只认 Windows 的 *-installer.exe;
+// zip 选择器保持原语义,不因新增安装器路径而改变。
+func TestPickInstallerURL(t *testing.T) {
+	rel := giteeRelease{Assets: []releaseAsset{
+		mkAsset("圣手运河-v1.12.0-windows-amd64.zip", "http://x/win.zip"),
+		mkAsset("圣手运河-v1.12.0-windows-amd64-installer.exe", "http://x/win-installer.exe"),
+		mkAsset("ShengShouYunHe-v1.12.0-darwin-arm64.zip", "http://x/mac.zip"),
+	}}
+	if got := pickInstallerURL(rel, "windows", "amd64"); got != "http://x/win-installer.exe" {
+		t.Fatalf("windows installer = %q, want win-installer.exe", got)
+	}
+	if got := pickInstallerURL(rel, "darwin", "arm64"); got != "" {
+		t.Fatalf("darwin must have no installer, got %q", got)
+	}
+	if got := pickAssetURL(rel, "windows", "amd64"); got != "http://x/win.zip" {
+		t.Fatalf("zip selector must still pick the zip, got %q", got)
+	}
+}
+
+// TestCheckUpdateWindowsUsesInstallerWhenDirNotWritable 模拟 Program Files
+// 安装:普通用户不可写运行目录,必须选安装器而不是 zip 原位替换。
+func TestCheckUpdateWindowsUsesInstallerWhenDirNotWritable(t *testing.T) {
+	setRuntime(t, "windows", "amd64")
+	oldExePath := exePath
+	// 测试机是 macOS,用不存在的 POSIX 绝对目录模拟不可写的 Program Files。
+	exePath = func() (string, error) { return "/Program Files/zhangpeng/圣手运河/圣手运河.exe", nil }
+	t.Cleanup(func() { exePath = oldExePath })
+
+	srv, _, installerHash := newWindowsInstallerReleaseServer(t)
+	res, err := newUpdateApp(t, srv).CheckUpdate(CheckUpdateRequest{CurrentVersion: "v1.0.0"})
+	if err != nil {
+		t.Fatalf("CheckUpdate: %v", err)
+	}
+	if !strings.HasSuffix(res.DownloadURL, "/win-installer.exe") {
+		t.Fatalf("non-writable install must pick installer, got %q", res.DownloadURL)
+	}
+	if res.SHA256 != installerHash {
+		t.Fatalf("installer hash = %q, want %q", res.SHA256, installerHash)
+	}
+}
+
+// TestCheckUpdateWindowsUsesZipWhenDirWritable 模拟便携版:运行目录可写,
+// 继续走 zip 原位替换,不引入安装器。
+func TestCheckUpdateWindowsUsesZipWhenDirWritable(t *testing.T) {
+	setRuntime(t, "windows", "amd64")
+	oldExePath := exePath
+	exePath = func() (string, error) { return filepath.Join(t.TempDir(), "圣手运河.exe"), nil }
+	t.Cleanup(func() { exePath = oldExePath })
+
+	srv, zipHash, _ := newWindowsInstallerReleaseServer(t)
+	res, err := newUpdateApp(t, srv).CheckUpdate(CheckUpdateRequest{CurrentVersion: "v1.0.0"})
+	if err != nil {
+		t.Fatalf("CheckUpdate: %v", err)
+	}
+	if !strings.HasSuffix(res.DownloadURL, "/win.zip") {
+		t.Fatalf("writable install must keep zip, got %q", res.DownloadURL)
+	}
+	if res.SHA256 != zipHash {
+		t.Fatalf("zip hash = %q, want %q", res.SHA256, zipHash)
+	}
+}
+
+// TestDownloadUpdateInstallerStagesFile 验证安装器按原样落盘(不解包),
+// 进度终态为 done。
+func TestDownloadUpdateInstallerStagesFile(t *testing.T) {
+	setRuntime(t, "windows", "amd64")
+	data := []byte("MZ fake installer")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(data)
+	}))
+	defer srv.Close()
+	app := newUpdateApp(t, srv)
+
+	url := srv.URL + "/ShengShouYunHe-v1.12.0-windows-amd64-installer.exe?download=1"
+	if err := app.DownloadUpdate(DownloadUpdateRequest{URL: url}); err != nil {
+		t.Fatalf("DownloadUpdate: %v", err)
+	}
+	staging := app.stagingDir.Load().(string)
+	got, err := os.ReadFile(filepath.Join(staging, "update-installer.exe"))
+	if err != nil {
+		t.Fatalf("installer not staged: %v", err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatalf("staged installer content mismatch")
+	}
+	if app.UpdateProgress().Phase != "done" {
+		t.Fatalf("unexpected progress %+v", app.UpdateProgress())
+	}
+}
+
+// TestBuildWindowsInstallerScript 验证安装脚本:等旧进程退出 → 提权静默
+// 安装到原目录 → 以普通用户身份重启;失败/UAC 取消时重新拉起旧版。
+func TestBuildWindowsInstallerScript(t *testing.T) {
+	s := buildWindowsInstallerScript(
+		`C:\Temp\update\update-installer.exe`,
+		`C:\Program Files\zhangpeng\圣手运河\圣手运河.exe`,
+	)
+	for _, want := range []string{
+		`@echo off`,
+		`chcp 65001 >nul`,
+		`tasklist /FI "IMAGENAME eq 圣手运河.exe"`,
+		`Start-Process`,
+		`-Verb RunAs`,
+		`-Wait`,
+		`/S`,
+		`set "DIR=C:\Program Files\zhangpeng\圣手运河"`,
+		`'/D=%DIR%'`,
+		`start "" "C:\Program Files\zhangpeng\圣手运河\圣手运河.exe"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("script missing %q:\n%s", want, s)
+		}
+	}
+	if !strings.Contains(s, "@echo off\r\nchcp 65001 >nul") {
+		t.Fatalf("chcp 65001 must come right after @echo off:\n%s", s)
+	}
+}
+
+// TestApplyUpdateWindowsRunsInstaller 验证暂存目录有安装器时优先走安装器,
+// 而不是旧的 zip 替换脚本。
+func TestApplyUpdateWindowsRunsInstaller(t *testing.T) {
+	setRuntime(t, "windows", "amd64")
+	staging := t.TempDir()
+	os.WriteFile(filepath.Join(staging, "update-installer.exe"), []byte("MZ"), 0o755)
+	oldExePath := exePath
+	exePath = func() (string, error) {
+		return `C:\Program Files\zhangpeng\圣手运河\圣手运河.exe`, nil
+	}
+	t.Cleanup(func() { exePath = oldExePath })
+
+	var started []string
+	app := newUpdateApp(t, httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})))
+	app.applyCmd = func(cmd *exec.Cmd) error {
+		started = append(started, strings.Join(cmd.Args, " "))
+		return nil
+	}
+	app.stagingDir.Store(staging)
+	if err := app.ApplyUpdate(ApplyUpdateRequest{}); err != nil {
+		t.Fatalf("ApplyUpdate: %v", err)
+	}
+	if len(started) != 1 || !strings.Contains(started[0], "apply-update.bat") {
+		t.Fatalf("expected cmd /c bat start, got %v", started)
+	}
+	data, err := os.ReadFile(filepath.Join(staging, "apply-update.bat"))
+	if err != nil {
+		t.Fatalf("script not written: %v", err)
+	}
+	for _, want := range []string{`-Verb RunAs`, `/S`, `set "DIR=C:\Program Files\zhangpeng\圣手运河"`, `'/D=%DIR%'`} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("installer script missing %q:\n%s", want, data)
+		}
+	}
+}
+
+// TestLookupAssetSHA256PrefersInstallerKey 验证按资产名反推哈希键时,
+// 安装器不会被更短的 windows-amd64 键误匹配。
+func TestLookupAssetSHA256PrefersInstallerKey(t *testing.T) {
+	srv, zipHash, installerHash := newWindowsInstallerReleaseServer(t)
+	app := newUpdateApp(t, srv)
+	if got := app.lookupAssetSHA256(srv.URL + "/win-installer.exe"); got != installerHash {
+		t.Fatalf("installer lookup = %q, want %q", got, installerHash)
+	}
+	if got := app.lookupAssetSHA256(srv.URL + "/win.zip"); got != zipHash {
+		t.Fatalf("zip lookup = %q, want %q", got, zipHash)
 	}
 }

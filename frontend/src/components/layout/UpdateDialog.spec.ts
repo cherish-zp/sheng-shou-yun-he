@@ -269,9 +269,30 @@ describe('UpdateDialog', () => {
     await vi.waitFor(() => {
       expect(el('update-status')?.textContent).toContain('正在安装，即将重启')
     })
+    expect(el('update-install-hint')).not.toBeNull()
     resolveApply()
     await vi.waitFor(() => {
       expect(api.applyUpdate).toHaveBeenCalled()
     })
+  })
+
+  it('安装调用失败时进入错误态,不会永久停在「正在安装」', async () => {
+    ;(api.checkUpdate as ReturnType<typeof vi.fn>).mockResolvedValue({
+      has_update: true,
+      latest_version: 'v1.1.0',
+      notes: '',
+      download_url: 'http://x/mac.zip',
+    })
+    ;(api.updateProgress as ReturnType<typeof vi.fn>).mockResolvedValue({ phase: 'done', percent: 100 })
+    ;(api.applyUpdate as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('启动更新脚本失败: 权限不足'))
+    mount(UpdateDialog, { props: { show: true } })
+    await vi.waitFor(() => {
+      expect(el('btn-update-install')).not.toBeNull()
+    })
+    click('btn-update-install')
+    await vi.waitFor(() => {
+      expect(el('update-status')?.textContent).toContain('启动更新脚本失败')
+    })
+    expect(el('btn-update-retry')).not.toBeNull()
   })
 })
